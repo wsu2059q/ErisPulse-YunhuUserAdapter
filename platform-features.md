@@ -6,8 +6,9 @@ YunhuUserAdapter 是基于云湖用户账户协议构建的适配器，通过用
 
 ## 文档信息
 
-- 对应模块版本: 1.4.0
+- 对应模块版本: 4.6.1
 - 维护者: wsu2059
+- 最后更新: 2026-11-10
 
 ## 基本信息
 
@@ -17,7 +18,162 @@ YunhuUserAdapter 是基于云湖用户账户协议构建的适配器，通过用
 - 链式修饰支持：支持 `.Reply()` 等链式修饰方法
 - OneBot12兼容：支持发送 OneBot12 格式消息
 - 通信方式：通过邮箱登录获取 token，使用 WebSocket 接收事件，HTTP + Protobuf 协议发送消息
-- 会话类型：支持私聊（user）、群聊（group）、机器人会话（bot）
+- 会话类型：支持私聊（user）、群聊（group）、机器人会话（chat_type=3，4.6.1 起映射为 `private`）
+
+## v5 范式更新（4.2.0）
+
+- **BaseConverter 继承**；**spawn_background 任务归属**（WS 监听任务）
+- **用户API全集**（基于 yhchatAPI full.proto / v1 端点，protobuf over HTTP）：
+  - 用户：get_user / edit_nickname / edit_avatar
+  - 好友：通讯录 / 申请列表 / 申请 / 同意 / 忽略 / 删除
+  - 群组：群信息 / 成员列表 / 创建 / 解散 / 邀请 / 移出 / 禁言 / 机器人列表
+  - 会话：会话列表；消息：列表 / 撤回 / 按钮上报
+- **框架软依赖**：运行时检测 ErisPulse>=2.7.1 并提示；启动输出版本日志
+
+## 已对接平台功能清单
+
+### 事件接收（WebSocket，protobuf 编码）
+
+| WS cmd | 事件 | 说明 |
+|--------|------|------|
+| `push_message` | `message` | 私聊/群聊/Bot 会话消息（文本/HTML/Markdown/图片/视频/语音/文件/表情/表单/文章/贴纸/按钮/A2UI） |
+| `edit_message` | `notice` (`message_edit`) | 消息编辑通知 |
+| `file_send_message` | `notice` (`yunhu_user_file_send`) | 超级文件分享 |
+| `bot_board_message` | `notice` (`yunhu_user_bot_board`) | 机器人公告看板 |
+
+### Api DSL 方法对照（ YunhuHTTPClient → 用户API v1 端点 ）
+
+| 分类 | Api 方法 | 端点 | 说明 |
+|------|---------|------|------|
+| 账户 | `get_self_info()` | `/user/info` | 登录用户信息（昵称/头像/user_id） |
+| 用户 | `get_user(user_id)` | `/user/get-user` | 用户详细信息 |
+| 用户 | `edit_nickname(nickname)` | `/user/edit-nickname` | 修改自己昵称 |
+| 用户 | `edit_avatar(url)` | `/user/edit-avatar` | 修改自己头像 |
+| 好友 | `get_friend_address_book(md5)` | `/friend/address-book-list` | 通讯录（游标翻页） |
+| 好友 | `get_friend_requests()` | `/friend/request-list` | 好友/加群申请列表 |
+| 好友 | `friend_apply(user_id, desc)` | `/friend/apply` | 申请添加好友 |
+| 好友 | `friend_agree_apply(user_id)` | `/friend/agree-apply` | 同意好友申请 |
+| 好友 | `friend_ignore_apply(user_id)` | `/friend/ignore-apply` | 忽略好友申请 |
+| 好友 | `friend_delete(user_id)` | `/friend/delete-friend` | 删除好友 |
+| 群组 | `get_group_info(group_id)` | `/group/info` | 群组信息 |
+| 群组 | `get_group_member_list(group_id)` | `/group/list-member` | 群成员列表（支持关键词） |
+| 群组 | `create_group(name, ...)` | `/group/create-group` | 创建群组 |
+| 群组 | `dismiss_group(group_id)` | `/group/dismiss-group` | 解散群组 |
+| 群组 | `group_invite(group_id, user_ids)` | `/group/invite` | 邀请进群 |
+| 群组 | `group_remove_member(group_id, user_id)` | `/group/remove-member` | 移出群成员 |
+| 群组 | `group_gag_member(group_id, user_id, 秒)` | `/group/gag-member` | 禁言群成员（0=解除） |
+| 群组 | `get_group_bot_list(group_id)` | `/group/bot-list` | 群内机器人列表 |
+| 会话 | `get_conversation_list(md5)` | `/conversation/list` | 会话列表（游标翻页） |
+| 消息 | `get_message_list(chat_id, chat_type, ...)` | `/msg/list-message` | 消息列表（多种翻页变体见 HTTP 客户端） |
+| 消息 | `delete_message(msg_id, chat_id, chat_type)` | `/msg/recall-msg` | 撤回消息（批量撤回见 HTTP 客户端） |
+| 消息 | `button_report(...)` | `/msg/button-report` | 按钮点击上报 |
+| 元动作 | `get_status` / `get_version` / `get_supported_actions` | - | 运行状态/版本/支持动作 |
+
+### 尚未对接（端点已知，full.proto 消息齐备，可按需扩展）
+
+- 用户：验证码登录、勋章、金豆记录、绑定手机/邮箱、通知设置、用户数据存取
+- 好友：免打扰（no-notify）、删除申请记录
+- 群组：指令列表、分类、推荐、直播间、编辑群信息/群昵称/关键词、入群自动审批、群文件限制、事件 SSE
+- 会话：置顶/排序/删除、免打扰
+- 消息：转发、A2UI 提交、消息列表图片获取、文件下载记录
+- 群标签：list / relate / relate-cancel / create / edit / delete / members（端点 `/group-tag/*`）
+
+> 扩展方式：在 `YunhuHTTPClient` 中按既有模式追加方法（`_proto_request` / `_json_request` 通用封装），再在 `Api` 类暴露即可。端点与消息定义参考 `yhchatAPI/src/api/v1/*.md` 与 `yhchatAPI/src/full.proto`。
+
+### 用户API示例
+
+```python
+from ErisPulse import sdk
+yunhu_user = sdk.adapter.get("yunhu_user")
+
+result = await yunhu_user.Api.get_self_info()
+result = await yunhu_user.Api.get_friend_requests()          # 好友申请列表
+await yunhu_user.Api.friend_agree_apply(user_id)             # 同意好友申请
+result = await yunhu_user.Api.get_group_member_list(group_id)
+result = await yunhu_user.Api.get_conversation_list()        # 会话列表
+await yunhu_user.Api.delete_message(msg_id, chat_id, chat_type)  # 撤回
+```
+
+## 好友申请处理（4.6.0 新增）
+
+云湖用户端 WebSocket **不推送好友申请事件**，适配器默认开启轮询拉取申请列表并合成标准请求事件（遵循 请求操作规范）：
+
+- **账户配置**：`poll_friend_requests = true`（默认开启）、`poll_interval = 60`（轮询间隔秒，最小 5 秒）；设为 `false` 可关闭轮询
+- **轮询逻辑**：按间隔拉取 `/friend/request-list`，diff 出**新增申请**后合成标准 request 事件：
+  - `type="request"`、`detail_type="friend"`
+  - `request_id` = **申请方 user_id**
+  - `user_nickname` / `comment` 来自申请资料，原始条目保留在 `yunhu_user_raw`
+- **事件去重**：已处理的申请不会重复产出事件
+
+### 模块侧审批（事件方式）
+
+```python
+from ErisPulse.Core.Event import request
+
+@request.on_friend_request()
+async def handle_friend_request(event):
+    if event.get("platform") != "yunhu_user":
+        return
+
+    applicant = event.get("user_id")
+    nickname = event.get("user_nickname", "")
+    comment = event.get("comment", "")
+    print(f"好友申请: {nickname}({applicant}) 附言: {comment}")
+
+    # 同意好友申请（accept = 同意好友）
+    await event.approve()
+    # 或忽略申请（reject = 忽略）
+    # await event.reject()
+```
+
+### 直接调用适配器（Request DSL）
+
+```python
+from ErisPulse.Core import adapter
+yunhu_user = adapter.get("yunhu_user")
+
+# request_id 即申请方 user_id
+await yunhu_user.Request("申请人user_id").accept()   # accept = 同意好友
+await yunhu_user.Request("申请人user_id").reject()   # reject = 忽略申请
+
+# 多账户：指定账户审批
+await yunhu_user.Request("申请人user_id").Using("default").accept()
+```
+
+> `accept()` 内部调用 `/friend/agree-apply`，`reject()` 调用 `/friend/ignore-apply`；两者均返回标准响应（`status` / `retcode` / `message` / `yunhu_user_raw`）。
+
+## 标准化对齐（4.6.1）
+
+响应结构与错误码遵循 API 响应规范。
+
+### 标准响应
+
+Api DSL 20 个方法统一返回标准响应：`status` / `retcode` / `data` / `message_id` / `message`，平台原始数据同时位于 `data` 与顶层 `yunhu_user_raw`。`get_self_info` 的原始数据移至响应顶层 `yunhu_user_raw`。
+
+### 错误码规范
+
+| retcode | 含义 | 说明 |
+|---------|------|------|
+| 0 | 成功 | — |
+| 33001 | 网络错误 | HTTP/WS 连接类异常 |
+| 34100 | 平台失败 | 云湖用户端返回失败；原始响应保留在 `yunhu_user_raw` |
+| 10002 | 不支持 | 平台无对应能力的标准动作 |
+| 10003 | 参数错误 | 缺少 request_id、无可用账户等 |
+
+### 事件字段修正
+
+- **`chat_type=3`（机器人会话）映射为 `private`**（原 `"bot"` 非标准接收类型；原始 chat_type 保留在 `yunhu_user_raw`）
+- **`edit_message` 事件 id 加 `edit:` 前缀**：不再与 create 事件产生相同 id 而被下游去重吞掉
+- **`message_id` 始终存在**：缺失时空串兜底
+- **事件 `time` 使用消息自身时间戳**（秒级），不再统一取适配器处理时刻
+
+### 账户与多账户
+
+- `call_api` 支持双兼容账户字段：`account_id`（标准名）/ `_account_id`（旧名），框架 ApiDSL（`Api.Using(...)`）自动适配
+- `Send` 读取 `send_context`（事件账户兜底）：从事件上下文调用 `Send` 时默认回落到来源账户
+- 事件回复建议直接使用 `event.reply()`，自动路由到受理账户
+
+---
 
 ## 支持的消息发送类型
 
@@ -33,6 +189,7 @@ await yunhu_user.Send.To("user", user_id).Text("Hello World!")
 - `.Text(text: str, buttons: Optional[List] = None)`：发送纯文本消息。
 - `.Html(html: str, buttons: Optional[List] = None)`：发送HTML格式消息。
 - `.Markdown(markdown: str, buttons: Optional[List] = None)`：发送Markdown格式消息。
+- `.MergeForward(nodes, title="合并聊天记录")`：发送合并转发消息（渲染为 `<details>` 折叠 HTML 卡片，msg_type=8 HTML 通道发出）。
 - `.Image(file: Union[str, bytes], buttons: Optional[List] = None)`：发送图片消息，支持URL、本地路径或二进制数据。
 - `.Video(file: Union[str, bytes], buttons: Optional[List] = None)`：发送视频消息，支持URL、本地路径或二进制数据。
 - `.Audio(file: Union[str, bytes], buttons: Optional[List] = None)`：发送语音消息，支持URL、本地路径或二进制数据，自动检测音频时长。
@@ -182,7 +339,7 @@ Raw_ob12 支持自动将混合消息段分组处理：
 |---------------------|---------------|------|
 | `private` | 1 | 私聊消息 |
 | `group` | 2 | 群聊消息 |
-| `bot` | 3 | 机器人会话 |
+| `private` | 3 | 机器人会话（4.6.1 起映射为 `private`，原 `"bot"` 非标准；原始 chat_type 保留在 `yunhu_user_raw`） |
 
 ### 消息事件示例
 
@@ -452,12 +609,12 @@ ws_reconnect_interval = 30  # WebSocket重连间隔（秒）
 ws_timeout = 70             # WebSocket超时时间（秒）
 
 [YunhuUserAdapter.accounts.default]
-# 登录方式二选一：直接填 token，或填邮箱+密码（两者同时配置时优先使用 token）
-email = "user1@example.com"  # 用户邮箱（与 token 二选一）
-password = "password1"       # 用户密码（与 token 二选一）
-token = ""                   # 直接登录 token（与邮箱密码二选一，配置后优先使用）
+email = "user1@example.com"  # 用户邮箱（必填）
+password = "password1"       # 用户密码（必填）
 platform = "windows"         # 登录平台（可选，默认windows）
 device_id = ""               # 设备ID（可选，不填自动生成）
+poll_friend_requests = true  # 轮询好友申请（可选，默认true）
+poll_interval = 60           # 好友申请轮询间隔（秒，可选，默认60）
 enabled = true               # 是否启用（可选，默认为true）
 
 [YunhuUserAdapter.accounts.account2]
@@ -469,11 +626,12 @@ enabled = true
 ```
 
 **配置项说明：**
-- `email`：用户邮箱（与 token 二选一），用于登录云湖平台
-- `password`：用户密码（与 token 二选一）
-- `token`：直接登录 token（与邮箱密码二选一，配置后优先使用），可从网页版抓包请求头中获取；token 使用中会自动刷新
+- `email`：用户邮箱（必填），用于登录云湖平台
+- `password`：用户密码（必填）
 - `platform`：登录平台标识（可选，默认为 `windows`），可选值：`windows`、`macos`、`linux`、`ios`、`android`
 - `device_id`：设备ID（可选，不填自动生成），建议填写固定值以保持会话一致性
+- `poll_friend_requests`：是否轮询好友申请（可选，默认 `true`；见「好友申请处理」）
+- `poll_interval`：好友申请轮询间隔（秒，可选，默认 60，最小 5）
 - `enabled`：是否启用该账户（可选，默认为 `true`）
 
 **适配器级别配置：**
@@ -481,11 +639,10 @@ enabled = true
 - `ws_timeout`：WebSocket 超时时间（秒，默认 70）
 
 **重要提示：**
-1. 支持两种登录方式：邮箱密码登录（换取 token）或直接配置 token 登录，二选一；同时配置时优先使用 token
-2. token 登录失败即视为配置错误（token 无效），请检查后重新配置
-3. WebSocket 连接断开后会自动重连，最多重试 3 次
-4. 建议为每个账户设置固定的 `device_id`，以保持会话一致性
-5. 未修改的模板账户（默认邮箱和密码且未配置 token）会被自动跳过
+1. 适配器使用邮箱登录方式获取 token，登录后通过 WebSocket 接收事件
+2. WebSocket 连接断开后会自动重连，最多重试 3 次
+3. 建议为每个账户设置固定的 `device_id`，以保持会话一致性
+4. 未修改的模板账户（默认邮箱和密码）会被自动跳过
 
 ### 使用Send DSL指定账户
 

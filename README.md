@@ -142,6 +142,55 @@ ob12_message = [
 await yunhu.Send.To("group", "group_id").Raw_ob12(ob12_message)
 ```
 
+### 好友申请处理
+
+云湖用户端 WebSocket 不推送好友申请事件，适配器默认按账户轮询申请列表（`poll_friend_requests = true`，间隔 `poll_interval` 秒），对上次快照做 diff 后，为新出现的申请合成标准 request 事件并分发：
+
+```python
+{
+    "id": "event_id",
+    "time": 1234567890,
+    "type": "request",
+    "detail_type": "friend",
+    "platform": "yunhu_user",
+    "self": {
+        "platform": "yunhu_user",
+        "user_id": "your_user_id"
+    },
+    "user_id": "applicant_user_id",
+    "user_nickname": "申请者昵称",
+    "comment": "申请附言",
+    "request_id": "applicant_user_id",  # 即申请方 user_id
+    "yunhu_user_raw": {...}  # 原始申请条目
+}
+```
+
+在事件处理器中同意/拒绝申请（`request_id` 即申请方 user_id）：
+
+```python
+from ErisPulse.Core.Event import request
+
+@request.on_friend_request()
+async def friend_request_handler(event):
+    # 同意申请
+    result = await event.approve()
+    # 或拒绝申请
+    # result = await event.reject()
+    # 也可直接调用适配器
+    # result = await yunhu.Request("applicant_user_id").accept()
+
+    if result.get("status") == "ok":
+        print("操作成功")
+```
+
+不需要轮询时关闭（关闭后仅可手动调用 API 处理申请）：
+
+```toml
+[YunhuUserAdapter.accounts.default]
+poll_friend_requests = false
+poll_interval = 60
+```
+
 ## 配置
 
 在 `config.toml` 中配置：
@@ -172,6 +221,8 @@ enabled = true
 | `accounts.<name>.token` | str | "" | 直接登录 token（与邮箱密码二选一，配置后优先使用；可从网页版抓包请求头获取） |
 | `accounts.<name>.platform` | str | "windows" | 登录平台 |
 | `accounts.<name>.device_id` | str | "" | 设备ID（留空自动生成） |
+| `accounts.<name>.poll_friend_requests` | bool | true | 是否轮询好友申请（云湖用户端不推送申请事件） |
+| `accounts.<name>.poll_interval` | int | 60 | 好友申请轮询间隔（秒） |
 | `accounts.<name>.enabled` | bool | true | 是否启用 |
 
 ## 事件监听

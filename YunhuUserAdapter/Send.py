@@ -90,7 +90,10 @@ class Send(BaseAdapter.Send):
         self._at_all = False
 
     def _resolve_http_client(self):
-        account_name = self._adapter._resolve_to_account_name(self._account_id)
+        # 显式 Using 的账户优先，缺省回落当前事件所属账户
+        ctx = self.send_context
+        account_id = ctx.get("account_id") or self._adapter.get_current_account_name()
+        account_name = self._adapter._resolve_to_account_name(account_id)
         if account_name:
             return self._adapter._get_http_client(account_name)
         return None

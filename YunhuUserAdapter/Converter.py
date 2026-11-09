@@ -73,10 +73,10 @@ class YunhuUserConverter(BaseConverter):
         user_id = sender.get("chat_id", "")
         user_nickname = sender.get("name", "")
         
-        # 构建 OneBot12 事件
+        # 构建 OneBot12 事件（time 取消息自身时间戳，秒级）
         ob12_event = {
             "id": self._generate_event_id(msg),
-            "time": int(time.time()),
+            "time": timestamp,
             "type": "message",
             "detail_type": detail_type,
             "platform": "yunhu_user",
@@ -98,11 +98,9 @@ class YunhuUserConverter(BaseConverter):
         elif detail_type == "bot":
             ob12_event["bot_id"] = chat_id
         
-        # 消息ID
-        message_id = msg.get("msg_id", "")
-        if message_id:
-            ob12_event["message_id"] = message_id
-        
+        # 消息ID始终存在（缺失时空串兜底）
+        ob12_event["message_id"] = str(msg.get("msg_id", "") or "")
+
         return ob12_event
     
     def _convert_edit_notice(self, ws_event: Dict[str, Any]) -> Dict[str, Any]:
@@ -132,9 +130,9 @@ class YunhuUserConverter(BaseConverter):
         # 转换 detail_type
         detail_type = self._map_chat_type(chat_type)
         
-        # 构建 OneBot12 事件
+        # 构建 OneBot12 事件（编辑事件 id 加前缀，避免与原消息事件去重冲突）
         ob12_event = {
-            "id": self._generate_event_id(ws_event),
+            "id": f"edit:{message_id}" if message_id else self._generate_event_id(ws_event),
             "time": int(time.time()),
             "type": "notice",
             "detail_type": "message_edit",
@@ -400,14 +398,17 @@ class YunhuUserConverter(BaseConverter):
     def _map_chat_type(self, chat_type: int) -> str:
         """
         映射云湖 chat_type 到 OneBot12 detail_type
-        
+
+        chat_type=3（bot 会话）映射为 "private"（session-types 标准，
+        无 "bot" 接收类型；原始 chat_type 保留在 yunhu_user_raw 中）。
+
         :param chat_type: 云湖 chat_type (1=user, 2=group, 3=bot)
         :return: OneBot12 detail_type
         """
         mapping = {
             1: "private",
             2: "group",
-            3: "bot"
+            3: "private"
         }
         return mapping.get(chat_type, "private")
     

@@ -1,3 +1,4 @@
+import asyncio
 from typing import Dict, Any, Optional
 
 
@@ -70,28 +71,28 @@ class ResponseFormatter:
         :param fallback_message_id: 备用消息 ID
         :return: OneBot12 标准响应
         """
-        # 检查响应有效性
+        # 检查响应有效性（平台层异常响应统一 34100）
         if not response or not isinstance(response, dict):
             return ResponseFormatter.failed(
-                34000,
+                34100,
                 "无效的响应格式",
                 str(response)
             )
-        
+
         # 检查 status 字段
         status = response.get("status")
         if not status or not isinstance(status, dict):
             return ResponseFormatter.failed(
-                34000,
+                34100,
                 "响应缺少status字段",
                 response
             )
-        
+
         # 检查 code 字段
         code = status.get("code")
         if code is None:
             return ResponseFormatter.failed(
-                34000,
+                34100,
                 "响应缺少code字段",
                 response
             )
@@ -116,25 +117,33 @@ class ResponseFormatter:
                 raw_response=response
             )
         
-        # 处理失败情况
+        # 处理失败情况（平台业务失败统一 34100）
         else:
             error_msg = status.get("msg", "未知错误")
             return ResponseFormatter.failed(
-                10003,
+                34100,
                 error_msg,
                 response
             )
-    
+
     @staticmethod
     def error(error: Exception) -> Dict[str, Any]:
         """
-        生成异常响应
-        
+        生成异常响应：连接/超时类异常 → 33001，其余 → 34100
+
         :param error: 异常对象
         :return: OneBot12 标准响应
         """
+        network_errors = (asyncio.TimeoutError, ConnectionError, OSError)
+        try:
+            import aiohttp
+
+            network_errors = network_errors + (aiohttp.ClientError,)
+        except ImportError:
+            pass
+        retcode = 33001 if isinstance(error, network_errors) else 34100
         return ResponseFormatter.failed(
-            34000,
+            retcode,
             str(error),
             str(error)
         )
