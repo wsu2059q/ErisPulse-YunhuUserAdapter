@@ -1,4 +1,5 @@
 import asyncio
+import time
 import uuid
 from typing import Dict, Any, Optional
 from dataclasses import dataclass, field
@@ -18,7 +19,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.5.1"
+__version__ = "4.6.1"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -90,6 +91,20 @@ class YunhuUserAccountConfig(BotAccountConfig):
             "ui": {"widget": "text", "group": "connection", "order": 5},
         },
     )
+    poll_friend_requests: bool = field(
+        default=True,
+        metadata={
+            "description": "轮询好友申请（云湖用户端不推送申请事件）",
+            "ui": {"widget": "switch", "group": "connection", "order": 6},
+        },
+    )
+    poll_interval: int = field(
+        default=60,
+        metadata={
+            "description": "好友申请轮询间隔（秒）",
+            "ui": {"widget": "number", "group": "connection", "order": 7},
+        },
+    )
 
 
 @dataclass
@@ -137,6 +152,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         {!--< /tips >!--}
         """
 
+        # 说明：get_user / friend_apply / create_group 等以平台动作名为标准 Api 方法名，
+        # 属历史遗留的扩展入口，为兼容保留；新代码应走 Api.call("yunhu_user.xxx")。
+
         @property
         def _http(self):
             account_name = self._adapter._resolve_account(self._account_id)[0]
@@ -144,6 +162,25 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             if http_client is None:
                 raise RuntimeError(f"账户 {account_name} 的 HTTP 客户端未初始化（未登录？）")
             return http_client
+
+        async def _wrap_platform(self, coro) -> dict:
+            """统一包装平台原始响应：成功 data 放原始数据；平台失败 34100；异常按网络/平台分类"""
+            try:
+                raw = await coro
+            except Exception as e:
+                return ResponseFormatter.error(e)
+            if not isinstance(raw, dict):
+                return self._adapter.make_error(retcode=34100, message="平台响应格式异常", raw=None)
+            status = raw.get("status")
+            if isinstance(status, dict):
+                code, msg = status.get("code"), str(status.get("msg") or "")
+            elif "code" in raw:
+                code, msg = raw.get("code"), str(raw.get("msg") or "")
+            else:
+                code, msg = None, ""
+            if code is not None and code != 1:
+                return self._adapter.make_error(retcode=34100, message=msg or "平台操作失败", raw=raw)
+            return self._adapter.make_response(data=raw, raw=raw)
 
         async def get_self_info(self) -> dict:
             from google.protobuf import json_format
@@ -158,80 +195,82 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                     "user_name": data_dict.get("nickname", ""),
                     "user_displayname": data_dict.get("nickname", ""),
                     "user_avatar": data_dict.get("avatar_url", ""),
-                    "yunhu_user_raw": data_dict,
-                }
+                },
+                raw=data_dict,
             )
 
         async def get_user(self, user_id: str) -> dict:
             """获取用户详细信息（POST /user/get-user）"""
             raw = await self._http.get_user(user_id)
-            return self._adapter.make_response(data=raw)
+            return self._adapter.make_response(data=raw, raw=raw if isinstance(raw, dict) else None)
 
         async def edit_nickname(self, nickname: str) -> dict:
-            return await self._http.edit_nickname(nickname)
+            return await self._wrap_platform(self._http.edit_nickname(nickname))
 
         async def edit_avatar(self, avatar_url: str) -> dict:
-            return await self._http.edit_avatar(avatar_url)
+            return await self._wrap_platform(self._http.edit_avatar(avatar_url))
 
         async def get_friend_address_book(self, md5: str = "") -> dict:
             """获取通讯录"""
-            return await self._http.friend_address_book(md5)
+            return await self._wrap_platform(self._http.friend_address_book(md5))
 
         async def get_friend_requests(self) -> dict:
             """获取好友/加群申请列表"""
-            return await self._http.friend_request_list()
+            return await self._wrap_platform(self._http.friend_request_list())
 
         async def friend_apply(self, user_id: str, description: str = "") -> dict:
-            return await self._http.friend_apply(user_id, description)
+            return await self._wrap_platform(self._http.friend_apply(user_id, description))
 
         async def friend_agree_apply(self, user_id: str, description: str = "") -> dict:
-            return await self._http.friend_agree_apply(user_id, description)
+            return await self._wrap_platform(self._http.friend_agree_apply(user_id, description))
 
         async def friend_ignore_apply(self, user_id: str) -> dict:
-            return await self._http.friend_ignore_apply(user_id)
+            return await self._wrap_platform(self._http.friend_ignore_apply(user_id))
 
         async def friend_delete(self, user_id: str) -> dict:
-            return await self._http.friend_delete(user_id)
+            return await self._wrap_platform(self._http.friend_delete(user_id))
 
         async def get_group_info(self, group_id: str) -> dict:
-            return await self._http.group_info(group_id)
+            return await self._wrap_platform(self._http.group_info(group_id))
 
         async def get_group_member_list(self, group_id: str, keywords: str = "") -> dict:
-            return await self._http.group_member_list(group_id, keywords)
+            return await self._wrap_platform(self._http.group_member_list(group_id, keywords))
 
         async def create_group(self, name: str, introduction: str = "", avatar_url: str = "") -> dict:
-            return await self._http.create_group(name, introduction, avatar_url)
+            return await self._wrap_platform(self._http.create_group(name, introduction, avatar_url))
 
         async def dismiss_group(self, group_id: str) -> dict:
-            return await self._http.dismiss_group(group_id)
+            return await self._wrap_platform(self._http.dismiss_group(group_id))
 
         async def group_invite(self, group_id: str, user_ids: list) -> dict:
-            return await self._http.group_invite(group_id, user_ids)
+            return await self._wrap_platform(self._http.group_invite(group_id, user_ids))
 
         async def group_remove_member(self, group_id: str, user_id: str) -> dict:
-            return await self._http.group_remove_member(group_id, user_id)
+            return await self._wrap_platform(self._http.group_remove_member(group_id, user_id))
 
         async def group_gag_member(self, group_id: str, user_id: str, gag_time: int) -> dict:
-            return await self._http.group_gag_member(group_id, user_id, gag_time)
+            return await self._wrap_platform(self._http.group_gag_member(group_id, user_id, gag_time))
 
         async def get_group_bot_list(self, group_id: str) -> dict:
-            return await self._http.group_bot_list(group_id)
+            return await self._wrap_platform(self._http.group_bot_list(group_id))
 
         async def get_conversation_list(self, md5: str = "") -> dict:
-            return await self._http.conversation_list(md5)
+            return await self._wrap_platform(self._http.conversation_list(md5))
 
         async def get_message_list(
             self, chat_id: str, chat_type: int, msg_count: int = 1, msg_id: str = ""
         ) -> dict:
-            return await self._http.list_msg(chat_id, int(chat_type), msg_count, msg_id)
+            return await self._wrap_platform(self._http.list_msg(chat_id, int(chat_type), msg_count, msg_id))
 
         async def delete_message(self, message_id: str, chat_id: str, chat_type: int) -> dict:
-            return await self._http.recall_msg(chat_id, int(chat_type), message_id)
+            return await self._wrap_platform(self._http.recall_msg(chat_id, int(chat_type), message_id))
 
         async def button_report(
             self, chat_id: str, chat_type: int, msg_id: str, user_id: str, button_value: str
         ) -> dict:
-            return await self._http.button_report(chat_id, int(chat_type), msg_id, user_id, button_value)
+            return await self._wrap_platform(
+                self._http.button_report(chat_id, int(chat_type), msg_id, user_id, button_value)
+            )
 
         async def get_status(self) -> dict:
             ad = self._adapter
@@ -262,6 +301,21 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             }
             return self._adapter.make_response(data=sorted(actions))
 
+    # ==================== Request DSL（好友申请的同意/忽略） ====================
+
+    class Request(sdk.BaseAdapter.Request):
+        """好友申请操作（request_id 即申请方 user_id）"""
+
+        async def _do_accept(self, **kwargs) -> dict:
+            return await self._adapter._handle_friend_request(
+                self._request_id, True, account_id=self.request_context.get("account_id"), **kwargs
+            )
+
+        async def _do_reject(self, **kwargs) -> dict:
+            return await self._adapter._handle_friend_request(
+                self._request_id, False, account_id=self.request_context.get("account_id"), **kwargs
+            )
+
     def __init__(self, sdk_instance=None):
         super().__init__(sdk_instance)
 
@@ -269,8 +323,13 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         self._http_clients: Dict[str, YunhuHTTPClient] = {}
         self._ws_clients: Dict[str, YunhuWSClient] = {}
         self._ws_tasks: Dict[str, asyncio.Task] = {}
+        self._poll_tasks: Dict[str, asyncio.Task] = {}
+        # 好友申请快照：account_name → {user_id → 申请条目}，轮询 diff 用
+        self._friend_request_seen: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self._running = False
         self._user_ids: Dict[str, str] = {}
+        # 当前事件所属账户名（供 Send 未显式 Using 时兜底）
+        self._current_account: Optional[str] = None
 
         self.converter = None
         self._check_framework_version()
@@ -442,6 +501,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             if ob12_event:
                 self.logger.debug(f"ob12 事件: {ob12_event}")
                 ob12_event["self"]["user_id"] = user_id
+                self._current_account = account_name
 
                 if self.adapter:
                     await self.adapter.emit(ob12_event)
@@ -527,6 +587,79 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                 if account_name in self._ws_clients:
                     del self._ws_clients[account_name]
 
+    async def _friend_request_poller(self, account_name: str, account_config: YunhuUserAccountConfig) -> None:
+        """好友申请轮询协程：云湖用户端不推送申请事件，按 poll_interval 拉取并 diff 合成 request 事件"""
+        interval = max(int(account_config.poll_interval), 5)
+        while self._running:
+            try:
+                await asyncio.sleep(interval)
+            except asyncio.CancelledError:
+                break
+            if not self._running:
+                break
+            try:
+                await self._poll_friend_requests_once(account_name)
+            except Exception as e:
+                self.logger.debug(f"账户 {account_name} 拉取好友申请失败: {e}")
+
+    async def _poll_friend_requests_once(self, account_name: str) -> None:
+        """拉取一次好友申请列表，对快照 diff 后为新增申请合成事件并分发"""
+        http_client = self._http_clients.get(account_name)
+        if not http_client:
+            return
+
+        response = await http_client.friend_request_list()
+        entries = (response or {}).get("requests") or []
+        if not isinstance(entries, list):
+            return
+
+        current: Dict[str, Dict[str, Any]] = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            # 群申请走不到好友同意端点，这里只关注好友申请
+            if entry.get("target_type", 1) == 2:
+                continue
+            user_id = str(entry.get("inviter_id", "") or "")
+            if user_id:
+                current[user_id] = entry
+
+        seen = self._friend_request_seen.setdefault(account_name, {})
+        # 已不在列表中的申请清理快照，同一用户再次申请时可重新触发事件
+        for user_id in list(seen.keys() - current.keys()):
+            del seen[user_id]
+
+        fresh = {uid: entry for uid, entry in current.items() if uid not in seen}
+        if not fresh:
+            return
+        seen.update(fresh)
+
+        for user_id, entry in fresh.items():
+            event = self._build_friend_request_event(account_name, user_id, entry)
+            self._current_account = account_name
+            await self.adapter.emit(event)
+
+    def _build_friend_request_event(
+        self, account_name: str, user_id: str, entry: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """合成标准好友申请 request 事件（request_id 即申请方 user_id）"""
+        return {
+            "id": str(uuid.uuid4()),
+            "time": int(time.time()),
+            "type": "request",
+            "detail_type": "friend",
+            "platform": self._platform,
+            "self": {
+                "platform": self._platform,
+                "user_id": self._user_ids.get(account_name, ""),
+            },
+            "user_id": user_id,
+            "user_nickname": str(entry.get("name", "") or ""),
+            "comment": str(entry.get("note", "") or ""),
+            "request_id": user_id,
+            "yunhu_user_raw": entry,
+        }
+
     async def start(self) -> None:
         if self._running:
             self.logger.warning("适配器已在运行")
@@ -556,6 +689,15 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                 )
                 self._ws_tasks[account_name] = task
                 self.logger.info(f"账户 {account_name} WebSocket 监听任务已启动")
+
+                if account_config.poll_friend_requests:
+                    poll_coro = self._friend_request_poller(account_name, account_config)
+                    self._poll_tasks[account_name] = (
+                        spawn_background(poll_coro) if spawn_background is not None else asyncio.create_task(poll_coro)
+                    )
+                    self.logger.info(
+                        f"账户 {account_name} 好友申请轮询已启动（间隔 {account_config.poll_interval} 秒）"
+                    )
 
         self.logger.info("YunhuUserAdapter 已启动")
 
@@ -588,9 +730,19 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                     pass
                 self.logger.info(f"账户 {account_name} 任务已取消")
 
+        for account_name, task in list(self._poll_tasks.items()):
+            if task and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
         self._ws_clients.clear()
         self._http_clients.clear()
         self._ws_tasks.clear()
+        self._poll_tasks.clear()
+        self._friend_request_seen.clear()
         self._user_ids.clear()
 
         for account_name, account in self.enabled_accounts.items():
@@ -612,20 +764,66 @@ class YunhuUserAdapter(sdk.BaseAdapter):
     def _get_http_client(self, account_name: str) -> Optional[YunhuHTTPClient]:
         return self._http_clients.get(account_name)
 
+    def get_current_account_name(self) -> Optional[str]:
+        """当前事件所属账户名（Send 未显式 Using 时兜底）"""
+        return getattr(self, "_current_account", None)
+
     def _resolve_to_account_name(self, account_id: Optional[str] = None) -> Optional[str]:
-        if account_id is None:
+        # 先按 user_id（账户绑定的云湖用户）映射，再走框架统一解析
+        # （未知 id 由 _resolve_account 记 WARNING 并回退第一个启用账户，不静默错位）
+        if account_id is not None:
+            if account_id in self._user_ids:
+                return account_id
+            mapped = self._get_account_by_user_id(account_id)
+            if mapped:
+                return mapped
+        if getattr(self, "_accounts_data", None) is None:
+            # 未注册多账户表：回退第一个账户
             for name in self._user_ids:
                 return name
             return None
+        try:
+            name, _cfg = self._resolve_account(account_id)
+        except ValueError:
+            return None
+        return name or None
 
-        if account_id in self._user_ids:
-            return account_id
+    async def _handle_friend_request(
+        self, user_id: str, approve: bool, *, account_id: Optional[str] = None, **kwargs
+    ) -> dict:
+        """同意/忽略好友申请（request_id 即申请方 user_id）"""
+        if not user_id:
+            return self.make_error(retcode=10003, message="缺少 request_id")
 
-        return self._get_account_by_user_id(account_id)
+        account_name = self._resolve_to_account_name(account_id)
+        if not account_name:
+            return self.make_error(retcode=10003, message="没有可用的账户")
+
+        http_client = self._http_clients.get(account_name)
+        if not http_client:
+            return self.make_error(retcode=10003, message=f"账户 {account_name} 的 HTTP 客户端未初始化")
+
+        try:
+            if approve:
+                response = await http_client.friend_agree_apply(
+                    user_id, description=str(kwargs.get("comment", "") or "")
+                )
+            else:
+                response = await http_client.friend_ignore_apply(user_id)
+
+            status = (response or {}).get("status") or {}
+            if status.get("code") == 1:
+                return self.make_response()
+            return self.make_error(retcode=34100, message=str(status.get("msg") or "请求操作失败"), raw=response)
+        except Exception as e:
+            self.logger.error(f"账户 {account_name} 处理好友申请失败: {e}")
+            return self.make_error(message=str(e))
 
     async def call_api(self, endpoint: str, _account_id: str = None, **params) -> Dict[str, Any]:
         try:
-            account_name = self._resolve_to_account_name(_account_id)
+            # 标准字段 account_id 与旧名 _account_id 双兼容（ApiDSL.Using 传标准名）
+            account_id = params.pop("account_id", None) or _account_id
+            account_name = self._resolve_to_account_name(account_id)
             if not account_name:
                 return self.make_error(retcode=10003, message="没有可用的账户")
 
@@ -652,11 +850,11 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             elif endpoint == "/button_report":
                 return await self._api_button_report(http_client, params)
             else:
-                return self.make_error(retcode=10001, message=f"不支持的端点: {endpoint}")
+                return self.make_error(retcode=10002, message=f"不支持的端点: {endpoint}")
 
         except Exception as e:
             self.logger.error(f"call_api 调用失败: {e}")
-            return self.make_error(retcode=34000, message=str(e))
+            return self.make_error(retcode=33001, message=str(e))
 
     async def _api_send_message(
         self, http_client: YunhuHTTPClient, params: Dict[str, Any]
