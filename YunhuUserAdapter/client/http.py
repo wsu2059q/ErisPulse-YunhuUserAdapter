@@ -8,7 +8,14 @@ class YunhuHTTPClient:
 
     BASE_URL = "https://chat-go.jwzhd.com/v1"
 
-    def __init__(self, token: Optional[str] = None, timeout: int = 30):
+    # 常规 API 请求默认超时（秒）
+    DEFAULT_TIMEOUT_SECS = 30
+    # 文件下载请求显式超时（秒）
+    DOWNLOAD_TIMEOUT_SECS = 60
+    # 文件上传请求显式超时（秒）
+    UPLOAD_TIMEOUT_SECS = 120
+
+    def __init__(self, token: Optional[str] = None, timeout: int = DEFAULT_TIMEOUT_SECS):
         self.token = token
         self.timeout = timeout
         from ErisPulse.Core import logger
@@ -319,7 +326,7 @@ class YunhuHTTPClient:
     async def download_file(self, url: str) -> Optional[bytes]:
         try:
             self.logger.debug(f"正在下载文件: {url}")
-            resp = await client.get(url, timeout=60)
+            resp = await client.get(url, timeout=self.DOWNLOAD_TIMEOUT_SECS)
             file_data = await resp.read()
             content_type = resp.headers.get('Content-Type', '')
             self.logger.debug(
@@ -429,7 +436,7 @@ class YunhuHTTPClient:
             upload_url = f"https://{up_host}"
             self.logger.debug(f"上传文件到: {upload_url}")
             upload_resp = await client.post(
-                upload_url, data=form_data, timeout=120
+                upload_url, data=form_data, timeout=self.UPLOAD_TIMEOUT_SECS
             )
             upload_result = await upload_resp.json()
 
