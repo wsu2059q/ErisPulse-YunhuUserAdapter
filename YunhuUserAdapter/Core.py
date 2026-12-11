@@ -5,7 +5,6 @@ from typing import Dict, Any, Optional
 from dataclasses import dataclass, field
 
 from ErisPulse import sdk
-from ErisPulse.Core import client
 from ErisPulse.Core.Bases import BaseConfig, BaseI18n, BotAccountConfig, I18nKey
 
 from .client.http import YunhuHTTPClient
@@ -164,6 +163,8 @@ class YunhuUserAdapter(sdk.BaseAdapter):
 
     支持通过邮箱密码或直接配置 token 登录用户账户，使用 WebSocket 接收消息事件
     """
+
+    min_sdk_version = "2.7.1"
 
     _platform = "yunhu_user"
     AccountConfigClass = YunhuUserAccountConfig
@@ -635,7 +636,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                 if self.adapter:
                     await self.adapter.emit(ob12_event)
                 else:
-                    self.logger.warning(f"未设置 adapter，无法提交事件")
+                    self.logger.warning("未设置 adapter，无法提交事件")
 
         except Exception as e:
             self.logger.error(f"账户 {account_name} 处理 WebSocket 事件失败: {e}")

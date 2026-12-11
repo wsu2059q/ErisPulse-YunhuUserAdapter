@@ -51,7 +51,6 @@ class YunhuUserConverter(BaseConverter):
         """
         data = ws_event.get("data", {})
         msg = data.get("msg", {})
-        info = ws_event.get("info", {})
         
         # 提取基本信息
         chat_type = msg.get("chat_type", 1)  # 1=user, 2=group, 3=bot
@@ -113,7 +112,6 @@ class YunhuUserConverter(BaseConverter):
         """
         data = ws_event.get("data", {})
         msg = data.get("msg", {})
-        info = ws_event.get("info", {})
         
         # 提取基本信息
         message_id = msg.get("msg_id", "")
@@ -167,7 +165,6 @@ class YunhuUserConverter(BaseConverter):
         """
         data = ws_event.get("data", {})
         msg = data.get("msg", {})
-        info = ws_event.get("info", {})
         
         # 提取基本信息
         message_id = msg.get("msg_id", "")
@@ -440,7 +437,6 @@ class YunhuUserConverter(BaseConverter):
         """
         data = ws_event.get("data", {})
         sender_info = data.get("sender", {})
-        info = ws_event.get("info", {})
 
         # 提取基本信息
         send_user_id = sender_info.get("send_user_id", "")
@@ -482,7 +478,6 @@ class YunhuUserConverter(BaseConverter):
         """
         data = ws_event.get("data", {})
         board = data.get("board", {})
-        info = ws_event.get("info", {})
 
         # 提取基本信息
         bot_id = board.get("bot_id", "")
@@ -538,7 +533,6 @@ class YunhuUserConverter(BaseConverter):
         """
         data = ws_event.get("data", {})
         stream_msg = data.get("msg", {})
-        info = ws_event.get("info", {})
 
         # 提取基本信息
         msg_id = stream_msg.get("msg_id", "")
