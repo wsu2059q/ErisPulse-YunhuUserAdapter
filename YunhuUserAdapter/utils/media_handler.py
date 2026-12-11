@@ -176,7 +176,6 @@ class MediaHandler:
         try:
             from mutagen.mp3 import MP3
             from mutagen.mp4 import MP4
-            from mutagen import MutagenError
             
             # 尝试解析音频文件
             audio_file = io.BytesIO(file_data)

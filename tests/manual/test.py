@@ -1,9 +1,9 @@
 import asyncio
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Any
 from ErisPulse import sdk
 
 
@@ -242,7 +242,7 @@ class TestRunner:
                     message = resp_dict.get("message", "")
                     print(f"  失败 - retcode: {retcode}, message: {message}")
                 else:
-                    print(f"  失败 - 无效响应")
+                    print("  失败 - 无效响应")
                     
         except Exception as e:
             result.execution_time = time.time() - start_time
