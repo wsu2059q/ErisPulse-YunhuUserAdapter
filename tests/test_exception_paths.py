@@ -5,8 +5,8 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-
 from ErisPulse.Core.Bases.websocket import WSMessage
+
 from YunhuUserAdapter.client import ws as ws_mod
 from YunhuUserAdapter.client.ws import YunhuWSClient
 from YunhuUserAdapter.Core import YunhuUserAdapter
