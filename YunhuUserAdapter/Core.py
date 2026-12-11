@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from ErisPulse import sdk
 from ErisPulse.Core import client
-from ErisPulse.Core.Bases import BotAccountConfig
+from ErisPulse.Core.Bases import BaseConfig, BaseI18n, BotAccountConfig, I18nKey
 
 from .client.http import YunhuHTTPClient
 from .client.ws import YunhuWSClient
@@ -19,7 +19,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.1"
+__version__ = "4.6.2"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -27,12 +27,16 @@ MIN_FRAMEWORK_VERSION = (2, 7, 1)
 
 @dataclass
 class YunhuUserAccountConfig(BotAccountConfig):
-    """云湖用户账户配置"""
+    """云湖用户账户配置
+
+    登录凭据二选一：token 优先；未配置 token 时使用 email + password。
+    字段名与默认值为已发布契约，不得改名或改语义。
+    """
 
     email: str = field(
         default="",
         metadata={
-            "description": "登录邮箱（与 token 二选一）",
+            "description": {"i18n": "YunhuUserAdapter.email", "default": "登录邮箱（与 token 二选一）"},
             "required": False,
             "ui": {
                 "widget": "text",
@@ -45,7 +49,7 @@ class YunhuUserAccountConfig(BotAccountConfig):
     password: str = field(
         default="",
         metadata={
-            "description": "登录密码（与 token 二选一）",
+            "description": {"i18n": "YunhuUserAdapter.password", "default": "登录密码（与 token 二选一）"},
             "required": False,
             "secret": True,
             "ui": {
@@ -59,7 +63,7 @@ class YunhuUserAccountConfig(BotAccountConfig):
     token: str = field(
         default="",
         metadata={
-            "description": "直接登录 token（与邮箱密码二选一，配置后优先使用）",
+            "description": {"i18n": "YunhuUserAdapter.token", "default": "直接登录 token（与邮箱密码二选一，配置后优先使用）"},
             "required": False,
             "secret": True,
             "ui": {"widget": "password", "group": "basic", "order": 3},
@@ -68,7 +72,7 @@ class YunhuUserAccountConfig(BotAccountConfig):
     platform: str = field(
         default="windows",
         metadata={
-            "description": "登录平台",
+            "description": {"i18n": "YunhuUserAdapter.platform", "default": "登录平台"},
             "ui": {
                 "widget": "select",
                 "group": "connection",
@@ -87,41 +91,44 @@ class YunhuUserAccountConfig(BotAccountConfig):
     device_id: str = field(
         default="",
         metadata={
-            "description": "设备ID（留空自动生成）",
+            "description": {"i18n": "YunhuUserAdapter.device_id", "default": "设备ID（留空自动生成）"},
             "ui": {"widget": "text", "group": "connection", "order": 5},
         },
     )
     poll_friend_requests: bool = field(
         default=True,
         metadata={
-            "description": "轮询好友申请（云湖用户端不推送申请事件）",
+            "description": {"i18n": "YunhuUserAdapter.poll_friend_requests", "default": "轮询好友申请（云湖用户端不推送申请事件）"},
             "ui": {"widget": "switch", "group": "connection", "order": 6},
         },
     )
     poll_interval: int = field(
         default=60,
         metadata={
-            "description": "好友申请轮询间隔（秒）",
+            "description": {"i18n": "YunhuUserAdapter.poll_interval", "default": "好友申请轮询间隔（秒）"},
             "ui": {"widget": "number", "group": "connection", "order": 7},
         },
     )
 
 
 @dataclass
-class YunhuUserAdapterConfig:
-    """云湖用户适配器全局配置"""
+class YunhuUserAdapterConfig(BaseConfig):
+    """云湖用户适配器全局配置
+
+    字段名与默认值为已发布契约，不得改名或改语义。
+    """
 
     ws_reconnect_interval: int = field(
         default=30,
         metadata={
-            "description": "WebSocket 重连间隔（秒）",
+            "description": {"i18n": "YunhuUserAdapter.ws_reconnect_interval", "default": "WebSocket 重连间隔（秒）"},
             "ui": {"widget": "number", "group": "connection", "order": 1},
         },
     )
     ws_timeout: int = field(
         default=70,
         metadata={
-            "description": "WebSocket 超时时间（秒）",
+            "description": {"i18n": "YunhuUserAdapter.ws_timeout", "default": "WebSocket 超时时间（秒）"},
             "ui": {"widget": "number", "group": "connection", "order": 2},
         },
     )
@@ -137,6 +144,82 @@ class YunhuUserAdapter(sdk.BaseAdapter):
     _platform = "yunhu_user"
     AccountConfigClass = YunhuUserAccountConfig
     ConfigClass = YunhuUserAdapterConfig
+
+    class I18nClass(BaseI18n):
+        """配置字段翻译键声明（键路径 YunhuUserAdapter.<字段名>，五语言）"""
+
+        email: I18nKey = I18nKey(
+            default="登录邮箱（与 token 二选一）",
+            zh_CN="登录邮箱（与 token 二选一）",
+            zh_TW="登入郵箱（與 token 二選一）",
+            en="Login email (alternative to token)",
+            ja="ログインメール（token と二者択一）",
+            ru="Email для входа (альтернатива токену)",
+        )
+        password: I18nKey = I18nKey(
+            default="登录密码（与 token 二选一）",
+            zh_CN="登录密码（与 token 二选一）",
+            zh_TW="登入密碼（與 token 二選一）",
+            en="Login password (alternative to token)",
+            ja="ログインパスワード（token と二者択一）",
+            ru="Пароль для входа (альтернатива токену)",
+        )
+        token: I18nKey = I18nKey(
+            default="直接登录 token（与邮箱密码二选一，配置后优先使用）",
+            zh_CN="直接登录 token（与邮箱密码二选一，配置后优先使用）",
+            zh_TW="直接登入 token（與郵箱密碼二選一，設定後優先使用）",
+            en="Direct login token (alternative to email/password; takes precedence when set)",
+            ja="直接ログイントークン（メール・パスワードと二者択一、設定時は優先）",
+            ru="Токен прямого входа (альтернатива email/паролю; при наличии используется первым)",
+        )
+        platform: I18nKey = I18nKey(
+            default="登录平台",
+            zh_CN="登录平台",
+            zh_TW="登入平台",
+            en="Login platform",
+            ja="ログインプラットフォーム",
+            ru="Платформа входа",
+        )
+        device_id: I18nKey = I18nKey(
+            default="设备ID（留空自动生成）",
+            zh_CN="设备ID（留空自动生成）",
+            zh_TW="裝置 ID（留空自動產生）",
+            en="Device ID (auto-generated when empty)",
+            ja="デバイス ID（空欄時は自動生成）",
+            ru="ID устройства (при пустом значении генерируется автоматически)",
+        )
+        poll_friend_requests: I18nKey = I18nKey(
+            default="轮询好友申请（云湖用户端不推送申请事件）",
+            zh_CN="轮询好友申请（云湖用户端不推送申请事件）",
+            zh_TW="輪詢好友申請（雲湖用戶端不推送申請事件）",
+            en="Poll friend requests (Yunhu user client does not push request events)",
+            ja="友達申請をポーリング（雲湖ユーザー側は申請イベントをプッシュしない）",
+            ru="Опрос заявок в друзья (пользовательский клиент Yunhu не отправляет события заявок)",
+        )
+        poll_interval: I18nKey = I18nKey(
+            default="好友申请轮询间隔（秒）",
+            zh_CN="好友申请轮询间隔（秒）",
+            zh_TW="好友申請輪詢間隔（秒）",
+            en="Friend request polling interval (seconds)",
+            ja="友達申請ポーリング間隔（秒）",
+            ru="Интервал опроса заявок в друзья (секунды)",
+        )
+        ws_reconnect_interval: I18nKey = I18nKey(
+            default="WebSocket 重连间隔（秒）",
+            zh_CN="WebSocket 重连间隔（秒）",
+            zh_TW="WebSocket 重連間隔（秒）",
+            en="WebSocket reconnect interval (seconds)",
+            ja="WebSocket 再接続間隔（秒）",
+            ru="Интервал переподключения WebSocket (секунды)",
+        )
+        ws_timeout: I18nKey = I18nKey(
+            default="WebSocket 超时时间（秒）",
+            zh_CN="WebSocket 超时时间（秒）",
+            zh_TW="WebSocket 逾時時間（秒）",
+            en="WebSocket timeout (seconds)",
+            ja="WebSocket タイムアウト（秒）",
+            ru="Таймаут WebSocket (секунды)",
+        )
 
     Send = Send
 
