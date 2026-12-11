@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from typing import Dict, Any, Optional
 
 
@@ -140,7 +141,8 @@ class ResponseFormatter:
 
             network_errors = network_errors + (aiohttp.ClientError,)
         except ImportError:
-            pass
+            # aiohttp 未安装时仅按内置异常类型分类（软降级）
+            logging.getLogger(__name__).debug("aiohttp 不可用(网络异常分类仅用内置类型)")
         retcode = 33001 if isinstance(error, network_errors) else 34100
         return ResponseFormatter.failed(
             retcode,
