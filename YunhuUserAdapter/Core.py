@@ -19,10 +19,34 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.2"
+__version__ = "4.6.3"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
+
+# 响应日志脱敏：以下字段值在日志中替换为 ***（递归处理 dict/list）
+REDACTED_PLACEHOLDER = "***"
+_SENSITIVE_RESPONSE_KEYS = frozenset({"token", "secret", "password"})
+
+
+def _redact_sensitive_fields(value: Any) -> Any:
+    """递归掩码响应中的 token/secret/password 字段值
+
+    :param value: 登录/用户信息等响应对象（dict/list/标量）
+    :return: 脱敏副本（敏感字段值替换为 ``***``），原对象不被修改
+    """
+    if isinstance(value, dict):
+        return {
+            key: (
+                REDACTED_PLACEHOLDER
+                if key.lower() in _SENSITIVE_RESPONSE_KEYS and item
+                else _redact_sensitive_fields(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_sensitive_fields(item) for item in value]
+    return value
 
 
 @dataclass
@@ -511,7 +535,15 @@ class YunhuUserAdapter(sdk.BaseAdapter):
     async def _login_account(
         self, account_name: str, account_config: YunhuUserAccountConfig
     ) -> Optional[str]:
-        """登录账户：配置了 token 则直接使用（优先），否则邮箱登录换取 token"""
+        """登录账户：配置了 token 则直接使用（优先），否则邮箱登录换取 token
+
+        登录/用户信息响应 debug 日志经脱敏：token/secret/password 字段值
+        替换为 ``***``，不整包打印凭据。
+
+        :param account_name: 账户名
+        :param account_config: 账户配置实例
+        :return: 登录成功的用户 ID；失败返回 None
+        """
         http_client = None
         try:
             if account_config.token:
@@ -529,7 +561,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                     platform=account_config.platform,
                 )
 
-                self.logger.debug(f"登录响应: {login_response}")
+                self.logger.debug(f"登录响应: {_redact_sensitive_fields(login_response)}")
 
                 if not login_response or login_response.get("code") != 1:
                     error_msg = (
@@ -549,7 +581,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
 
             user_info_response = await http_client.get_user_info()
 
-            self.logger.debug(f"用户信息响应: {user_info_response}")
+            self.logger.debug(f"用户信息响应: {_redact_sensitive_fields(user_info_response)}")
 
             data = user_info_response.get("data")
             user_id = data.id if data else ""
