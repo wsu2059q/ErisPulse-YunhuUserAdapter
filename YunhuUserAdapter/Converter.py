@@ -1,3 +1,4 @@
+import logging
 import time
 import uuid
 from typing import Optional, Dict, Any, List
@@ -341,8 +342,9 @@ class YunhuUserConverter(BaseConverter):
                         "type": "yunhu_user_button",
                         "data": {"buttons": buttons}
                     })
-            except (json.JSONDecodeError, TypeError):
-                pass
+            except (json.JSONDecodeError, TypeError) as e:
+                # 按钮字段非法时跳过按钮段（软降级），其余消息段不受影响
+                logging.getLogger(__name__).debug(f"按钮字段解析失败(跳过按钮段): {e}")
         
         # 处理 @用户
         mentioned_id = content.get("mentioned_id", [])

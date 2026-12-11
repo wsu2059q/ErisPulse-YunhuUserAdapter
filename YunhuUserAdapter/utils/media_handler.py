@@ -2,6 +2,7 @@ from typing import Union, Optional, Dict
 import base64
 import hashlib
 import io
+import logging
 import re
 
 
@@ -140,7 +141,7 @@ class MediaHandler:
     
     @staticmethod
     def _decode_inline_media(value: str) -> Optional[bytes]:
-        """解码 data: URI 或裸 base64 字符串为 bytes，非该形态返回 None"""
+        """解码 data: URI 或裸 base64 字符串为 bytes，非该形态或解码失败返回 None"""
         if value.startswith("data:"):
             header, _, payload = value.partition(",")
             try:
@@ -148,7 +149,9 @@ class MediaHandler:
                     return base64.b64decode(payload)
                 import urllib.parse
                 return urllib.parse.unquote(payload).encode("utf-8")
-            except Exception:
+            except Exception as e:
+                # data: URI 解码失败返回 None（软降级），不打印媒体内容
+                logging.getLogger(__name__).debug(f"data: URI 解码失败(返回 None): {e}")
                 return None
         if (
             len(value) >= 256
@@ -157,7 +160,9 @@ class MediaHandler:
         ):
             try:
                 return base64.b64decode(value, validate=True)
-            except Exception:
+            except Exception as e:
+                # 裸 base64 解码失败返回 None（软降级），不打印媒体内容
+                logging.getLogger(__name__).debug(f"base64 媒体解码失败(返回 None): {e}")
                 return None
         return None
 
@@ -182,8 +187,9 @@ class MediaHandler:
                 duration = int(audio.info.length)
                 self.logger.debug(f"MP3 音频时长: {duration} 秒")
                 return duration
-            except:
-                pass
+            except Exception as e:
+                # 非 MP3 形态属预期分支，继续尝试下一格式
+                self.logger.debug(f"MP3 解析失败(尝试下一格式): {e}")
             
             # 重置文件指针
             audio_file.seek(0)
@@ -194,8 +200,9 @@ class MediaHandler:
                 duration = int(audio.info.length)
                 self.logger.debug(f"MP4/M4A 音频时长: {duration} 秒")
                 return duration
-            except:
-                pass
+            except Exception as e:
+                # 非 MP4/M4A 形态属预期分支，回落默认时长
+                self.logger.debug(f"MP4/M4A 解析失败(回落默认时长): {e}")
             
             self.logger.warning("无法获取音频时长，使用默认值 0")
             return 0

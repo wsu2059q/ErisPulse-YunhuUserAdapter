@@ -19,7 +19,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.3"
+__version__ = "4.6.4"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -169,6 +169,14 @@ class YunhuUserAdapter(sdk.BaseAdapter):
     AccountConfigClass = YunhuUserAccountConfig
     ConfigClass = YunhuUserAdapterConfig
 
+    # ==================== 行为参数（集中定义） ====================
+    # WS 断线最大重试次数：_ws_listener 重试上限，耗尽后退出监听
+    WS_MAX_RETRIES = 3
+    # WS 重连间隔默认值（秒）：_ws_listener 无配置实例时的回落值
+    DEFAULT_WS_RECONNECT_INTERVAL = 30
+    # WS 接收超时默认值（秒）：_ws_listener 无配置实例时的回落值
+    DEFAULT_WS_TIMEOUT = 70
+
     class I18nClass(BaseI18n):
         """配置字段翻译键声明（键路径 YunhuUserAdapter.<字段名>，五语言）"""
 
@@ -275,6 +283,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             try:
                 raw = await coro
             except Exception as e:
+                self._adapter.logger.warning(
+                    f"账户 {self._account_id or 'default'} API 调用异常: {e}"
+                )
                 return ResponseFormatter.error(e)
             if not isinstance(raw, dict):
                 return self._adapter.make_error(retcode=34100, message="平台响应格式异常", raw=None)
@@ -459,7 +470,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             from importlib.metadata import version as _pkg_version
 
             raw = _pkg_version("ErisPulse")
-        except Exception:
+        except Exception as e:
+            # 框架版本不可读时跳过检测，不阻断加载
+            self._get_logger().debug(f"框架版本检测跳过(版本不可读): {e}")
             return
         try:
             if self._parse_version(raw) < MIN_FRAMEWORK_VERSION:
@@ -469,8 +482,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                     "（spawn_background 等特性），"
                     "部分功能可能不可用，建议升级框架"
                 )
-        except Exception:
-            pass
+        except Exception as e:
+            # 版本号解析失败跳过比较，不阻断加载
+            self._get_logger().debug(f"框架版本检测跳过(解析失败): {raw!r}: {e}")
 
     def _get_config_key(self) -> str:
         return "YunhuUserAdapter"
@@ -630,9 +644,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
 
     async def _ws_listener(self, account_name: str, account_config: YunhuUserAccountConfig) -> None:
         retry_count = 0
-        max_retries = 3
-        reconnect_interval = self.config.ws_reconnect_interval if self._config_instance else 30
-        ws_timeout = self.config.ws_timeout if self._config_instance else 70
+        max_retries = self.WS_MAX_RETRIES
+        reconnect_interval = self.config.ws_reconnect_interval if self._config_instance else self.DEFAULT_WS_RECONNECT_INTERVAL
+        ws_timeout = self.config.ws_timeout if self._config_instance else self.DEFAULT_WS_TIMEOUT
 
         user_id = self._user_ids.get(account_name, "")
         if not user_id:
@@ -697,8 +711,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             finally:
                 try:
                     await self.emit_meta("disconnect", user_id)
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 重连间隙 disconnect meta 事件发送失败不阻塞重连
+                    self.logger.debug(f"账户 {account_name} 发送 disconnect meta 失败(忽略): {e}")
                 if account_name in self._ws_clients:
                     del self._ws_clients[account_name]
 
@@ -709,6 +724,8 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             try:
                 await asyncio.sleep(interval)
             except asyncio.CancelledError:
+                # 关闭时轮询任务被取消，退出循环
+                self.logger.debug(f"账户 {account_name} 好友申请轮询收到取消信号，退出")
                 break
             if not self._running:
                 break
@@ -842,7 +859,8 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                 try:
                     await task
                 except asyncio.CancelledError:
-                    pass
+                    # WS 监听任务按预期取消
+                    self.logger.debug(f"账户 {account_name} WS 任务取消确认")
                 self.logger.info(f"账户 {account_name} 任务已取消")
 
         for account_name, task in list(self._poll_tasks.items()):
@@ -851,7 +869,8 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                 try:
                     await task
                 except asyncio.CancelledError:
-                    pass
+                    # 好友申请轮询任务按预期取消
+                    self.logger.debug(f"账户 {account_name} 轮询任务取消确认")
 
         self._ws_clients.clear()
         self._http_clients.clear()
@@ -865,8 +884,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             if user_id:
                 try:
                     await self.emit_meta("disconnect", user_id)
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 关闭期 disconnect meta 事件发送失败不阻塞清理
+                    self.logger.debug(f"账户 {account_name} 关闭时发送 disconnect meta 失败(忽略): {e}")
 
         self.logger.info("YunhuUserAdapter 已关闭")
 
@@ -899,7 +919,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             return None
         try:
             name, _cfg = self._resolve_account(account_id)
-        except ValueError:
+        except ValueError as e:
+            # 无可用启用账户时返回 None（软降级）
+            self.logger.debug(f"账户解析失败(返回 None): {account_id!r}: {e}")
             return None
         return name or None
 
