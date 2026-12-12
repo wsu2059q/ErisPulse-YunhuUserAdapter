@@ -502,7 +502,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             if old_config and "accounts" in old_config:
                 data = old_config["accounts"]
             else:
-                self.logger.info("未找到账户配置，创建默认配置模板")
+                self._get_logger().info("未找到账户配置，创建默认配置模板")
                 data = {
                     "default": {
                         "email": "your_email@example.com",
@@ -515,9 +515,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                 }
                 try:
                     config_mgr.setConfig(key, data)
-                    self.logger.info("已写入默认配置模板，请修改 config.toml 中的账户信息")
+                    self._get_logger().info("已写入默认配置模板，请修改 config.toml 中的账户信息")
                 except Exception as e:
-                    self.logger.error(f"保存默认配置失败: {e}")
+                    self._get_logger().error(f"保存默认配置失败: {e}")
 
         accounts = {}
         for name, account_data in data.items():
@@ -531,11 +531,11 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             template_emails = {"your_email@example.com"}
             template_passwords = {"your_password"}
             if not token and email in template_emails and password in template_passwords:
-                self.logger.warning(f"跳过模板账户: {name}，请修改配置")
+                self._get_logger().warning(f"跳过模板账户: {name}，请修改配置")
                 continue
 
             if not token and (not email or not password):
-                self.logger.warning(
+                self._get_logger().warning(
                     f"跳过账户: {name}，token 与邮箱密码均未完整配置（二选一）"
                 )
                 continue
@@ -544,7 +544,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             instance.name = name
             accounts[name] = instance
 
-        self.logger.info(f"加载 {len(accounts)} 个账户")
+        self._get_logger().info(f"加载 {len(accounts)} 个账户")
         return accounts
 
     async def _login_account(
