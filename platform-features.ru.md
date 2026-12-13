@@ -8,9 +8,9 @@ YunhuUserAdapter — адаптер на протоколе пользовате
 
 ## Информация о документе
 
-- Версия модуля: 4.6.2
+- Версия модуля: 4.7.0
 - Мейнтейнер: wsu2059
-- Последнее обновление: 2026-12-11
+- Последнее обновление: 2026-12-13
 
 ## Основная информация
 
@@ -32,6 +32,16 @@ YunhuUserAdapter — адаптер на протоколе пользовате
   - Сессии: список сессий; сообщения: список / отзыв / отчёт о кнопках
 - **Мягкая зависимость от фреймворка**: обнаружение ErisPulse>=2.7.1 во время выполнения с уведомлением; лог версии при запуске
 
+## Обновление протокола и контрактов v4.7.0
+
+- **Тела запросов приведены к документации yhchatAPI**: `friend/apply` → `{chatId, chatType, remark}`; `agree-apply`/`ignore-apply` → `{id, agree/ignore}`; `delete-friend` → `{chatId, chatType}`; `group/invite` для каждого участника `{chatId, chatType, groupId}`; `gag-member` → `gag`
+- **request_id заявки в друзья**: синтезированные события используют ID заявки платформы (разрешение по user_id заявителя оставлено как резерв); `Request.accept/reject` работает end-to-end
+- **Платформа WS-логина**: значения нормализуются (`mac`→`macos`, `web`→`Web`, добавлена `fuchsia`)
+- **События WS**: `blocked_message`, `bot_board_message_dismiss`, `invite_apply`, `live_*`, `risk_warning`, `group_live_invite_add`, общая сигнализация
+- **Поля сообщений**: входящие @ (Content `at`), `post_image_url`, `video_duration`, `live_*`; ответ отправки дополнен `sequence` / `live_join_token`
+- **Стандартные действия**: добавлены `get_user_info`, `get_friend_list`, `get_group_list`, `get_group_member_info`, `set_group_name`, `upload_file`, `get_file`; `get_group_info` / `get_group_member_list` возвращают нормализованные data
+- **Расширения эндпоинтов**: удаление/пересылка сообщений/A2UI-отчёт/список изображений/запись скачивания, полный набор групповых тегов, лимит типов сообщений/редактирование группы/удаление бота/согласие на приглашение/список команд/голосовая комната, прочитано/сортировка/удаление диалогов, уведомления/удаление заявок, онлайн-устройства/офлайн/выход/профиль/заметки/апелляция
+
 ## Список подключённых возможностей платформы
 
 ### Приём событий (WebSocket, кодирование protobuf)
@@ -41,7 +51,14 @@ YunhuUserAdapter — адаптер на протоколе пользовате
 | `push_message` | `message` | Сообщения личных/групповых/бот-сессий (текст/HTML/Markdown/изображения/видео/голос/файлы/стикеры/формы/статьи/наклейки/кнопки/A2UI) |
 | `edit_message` | `notice` (`message_edit`) | Уведомление о редактировании сообщения |
 | `file_send_message` | `notice` (`yunhu_user_file_send`) | Обмен суперфайлами |
-| `bot_board_message` | `notice` (`yunhu_user_bot_board`) | Доска объявлений бота |
+| `bot_board_message` | `notice` (`yunhu_user_bot_board`) | Доска объявлений бота (action=set) |
+| `bot_board_message_dismiss` | `notice` (`yunhu_user_bot_board`) | Отмена доски (action=dismiss) |
+| `blocked_message` | `notice` (`yunhu_user_blocked_message`) | Заблокированное/запрещённое сообщение |
+| `invite_apply` | `notice` (`yunhu_user_invite_apply`) | Кто-то пригласил меня (только статус) |
+| `live_*` | `notice` (`yunhu_user_live`) | События аудио/видеозвонков |
+| `risk_warning` | `notice` (`yunhu_user_risk_warning`) | Предупреждение о риске |
+| `group_live_invite_add` | `notice` (`yunhu_user_live_invite`) | Групповое голосовое приглашение |
+| `new`/`bye`/`offer`/`answer`/`candidate`/`leave`/`keepalive` | `notice` (`yunhu_user_signal`) | Общая сигнализация |
 
 ### Сопоставление методов Api DSL (YunhuHTTPClient → эндпоинты пользовательского API v1)
 
@@ -53,17 +70,17 @@ YunhuUserAdapter — адаптер на протоколе пользовате
 | Пользователь | `edit_avatar(url)` | `/user/edit-avatar` | Изменить свой аватар |
 | Друзья | `get_friend_address_book(md5)` | `/friend/address-book-list` | Адресная книга (курсорная пагинация) |
 | Друзья | `get_friend_requests()` | `/friend/request-list` | Список заявок в друзья/в группы |
-| Друзья | `friend_apply(user_id, desc)` | `/friend/apply` | Подать заявку в друзья |
-| Друзья | `friend_agree_apply(user_id)` | `/friend/agree-apply` | Принять заявку в друзья |
-| Друзья | `friend_ignore_apply(user_id)` | `/friend/ignore-apply` | Игнорировать заявку в друзья |
-| Друзья | `friend_delete(user_id)` | `/friend/delete-friend` | Удалить друга |
+| Друзья | `friend_apply(user_id, desc, chat_type=1)` | `/friend/apply` | Заявка (chatId/chatType/remark) |
+| Друзья | `friend_agree_apply(id)` / `friend_handle_apply(id, agree)` | `/friend/agree-apply` | Обработка по ID заявки платформы |
+| Друзья | `friend_ignore_apply(id)` / `friend_ignore_apply_by_id(id)` | `/friend/ignore-apply` | Игнорировать заявку |
+| Друзья | `friend_delete(user_id, chat_type=1)` | `/friend/delete-friend` | Удалить друга/группу/бота |
 | Группы | `get_group_info(group_id)` | `/group/info` | Информация о группе |
 | Группы | `get_group_member_list(group_id)` | `/group/list-member` | Список участников группы (поддержка ключевых слов) |
 | Группы | `create_group(name, ...)` | `/group/create-group` | Создать группу |
 | Группы | `dismiss_group(group_id)` | `/group/dismiss-group` | Распустить группу |
-| Группы | `group_invite(group_id, user_ids)` | `/group/invite` | Пригласить в группу |
+| Группы | `group_invite(group_id, user_ids, chat_type=1)` | `/group/invite` | Приглашение по одному участнику |
 | Группы | `group_remove_member(group_id, user_id)` | `/group/remove-member` | Исключить участника группы |
-| Группы | `group_gag_member(group_id, user_id, секунды)` | `/group/gag-member` | Замутить участника группы (0=снять) |
+| Группы | `group_gag_member(group_id, user_id, секунды)` | `/group/gag-member` | Замутить участника (поле `gag`, 0=снять) |
 | Группы | `get_group_bot_list(group_id)` | `/group/bot-list` | Список ботов в группе |
 | Сессии | `get_conversation_list(md5)` | `/conversation/list` | Список сессий (курсорная пагинация) |
 | Сообщения | `get_message_list(chat_id, chat_type, ...)` | `/msg/list-message` | Список сообщений (варианты пагинации см. в HTTP-клиенте) |
@@ -103,7 +120,7 @@ WebSocket пользовательской стороны Yunhu **не расс�
 - **Конфигурация аккаунта**: `poll_friend_requests = true` (включено по умолчанию), `poll_interval = 60` (интервал опроса в секундах, минимум 5); `false` отключает опрос
 - **Логика опроса**: с заданным интервалом получать `/friend/request-list`, выделять diff **новые заявки** и синтезировать стандартные события request:
   - `type="request"`, `detail_type="friend"`
-  - `request_id` = **user_id заявителя**
+  - `request_id` = **ID заявки платформы** (разрешение по user_id заявителя оставлено как резерв)
   - `user_nickname` / `comment` берутся из профиля заявки; исходная запись сохраняется в `yunhu_user_raw`
 - **Дедупликация событий**: уже обработанные заявки не порождают повторных событий
 

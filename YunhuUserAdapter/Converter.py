@@ -28,12 +28,24 @@ class YunhuUserConverter(BaseConverter):
         # 根据命令类型分发处理
         if cmd == "push_message":
             return self._convert_message(ws_event)
+        elif cmd == "blocked_message":
+            return self._convert_blocked_notice(ws_event)
         elif cmd == "edit_message":
             return self._convert_edit_notice(ws_event)
         elif cmd == "file_send_message":
             return self._convert_file_send_message(ws_event)
-        elif cmd == "bot_board_message":
+        elif cmd in ("bot_board_message", "bot_board_message_dismiss"):
             return self._convert_bot_board_message(ws_event)
+        elif cmd == "invite_apply":
+            return self._convert_invite_apply(ws_event)
+        elif cmd.startswith("live_"):
+            return self._convert_live_message(ws_event)
+        elif cmd == "risk_warning":
+            return self._convert_risk_warning(ws_event)
+        elif cmd == "group_live_invite_add":
+            return self._convert_group_live_invite(ws_event)
+        elif cmd in ("new", "bye", "offer", "answer", "candidate", "leave", "keepalive"):
+            return self._convert_signal_message(ws_event)
         # 暂时注释掉流式消息处理（stream_message），因为频繁发送造成困扰
         # elif cmd == "stream_message":
         #     return self._convert_stream_message(ws_event)
@@ -297,6 +309,24 @@ class YunhuUserConverter(BaseConverter):
             if html:
                 segments.append({"type": "text", "data": {"text": html}})
         
+        # 系统提示消息
+        elif content_type == 9:
+            tip = content.get("tip", "")
+            if tip:
+                segments.append({"type": "text", "data": {"text": tip}})
+
+        # 视频消息
+        elif content_type == 10:
+            video_url = content.get("video_url", "")
+            if video_url:
+                segments.append({
+                    "type": "video",
+                    "data": {
+                        "file_id": video_url,
+                        "duration": content.get("video_duration", 0),
+                    }
+                })
+
         # 语音消息
         elif content_type == 11:
             audio_url = content.get("audio_url", "")
@@ -309,7 +339,19 @@ class YunhuUserConverter(BaseConverter):
                         "duration": audio_time
                     }
                 })
-        
+
+        # 音视频通话消息
+        elif content_type in (12, 13):
+            segments.append({
+                "type": "yunhu_user_live",
+                "data": {
+                    "content_type": content_type,
+                    "live_type": content.get("call_text", ""),
+                    "status": content.get("live_status", 0),
+                    "status_text": content.get("call_status_text", ""),
+                }
+            })
+
         # A2UI 消息
         elif content_type == 14:
             a2ui_text = content.get("text", "")
@@ -319,10 +361,9 @@ class YunhuUserConverter(BaseConverter):
                     "data": {"a2ui": a2ui_text}
                 })
         
-        # 视频消息
-        # 假设视频消息使用 content_type 13 或其他
+        # 未知类型仍带视频 URL 时按视频降级（兼容历史消息）
         video_url = content.get("video_url", "")
-        if video_url:
+        if video_url and not any(seg.get("type") == "video" for seg in segments):
             segments.append({
                 "type": "video",
                 "data": {"file_id": video_url}
@@ -391,6 +432,10 @@ class YunhuUserConverter(BaseConverter):
                     texts.append(f"@{user_id}")
             elif seg_type == "a2ui":
                 texts.append("[A2UI]")
+            elif seg_type == "yunhu_user_live":
+                texts.append("[音视频通话]")
+            elif seg_type == "yunhu_user_post":
+                texts.append(f"[文章: {data.get('post_title', '')}]")
         
         return " ".join(texts)
     
@@ -432,19 +477,18 @@ class YunhuUserConverter(BaseConverter):
         """
         转换超级文件分享事件为 OneBot12 notice 事件
 
-        :param ws_event: file_send_message 事件
+        :param ws_event: file_send_message 事件（官方 FileSend 结构）
         :return: OneBot12 notice 事件
         """
         data = ws_event.get("data", {})
-        sender_info = data.get("sender", {})
 
-        # 提取基本信息
-        send_user_id = sender_info.get("send_user_id", "")
-        user_id = sender_info.get("user_id", "")
-        send_type = sender_info.get("send_type", "")
-        file_data = sender_info.get("data", "")
+        user_id = data.get("user_id", "")
+        chat_id = data.get("chat_id", "")
+        chat_type = data.get("chat_type", 1)
+        typ = data.get("typ", "")
+        file_data = data.get("data", "")
+        detail_type = self._map_chat_type(chat_type)
 
-        # 构建 OneBot12 事件
         ob12_event = {
             "id": self._generate_event_id(ws_event),
             "time": int(time.time()),
@@ -455,17 +499,25 @@ class YunhuUserConverter(BaseConverter):
                 "platform": "yunhu_user",
                 "user_id": ""  # 由适配器填充
             },
-            "user_id": send_user_id,
+            "user_id": user_id,
             "user_nickname": "",
             "yunhu_user_file_send": {
-                "send_user_id": send_user_id,
                 "user_id": user_id,
-                "send_type": send_type,
-                "data": file_data
+                "chat_id": chat_id,
+                "chat_type": chat_type,
+                "typ": typ,
+                "data": file_data,
+                "send_did": data.get("send_did", ""),
+                "session_id": data.get("session_id", ""),
             },
             "yunhu_user_raw": ws_event,
-            "yunhu_user_raw_type": "file_send_message"
+            "yunhu_user_raw_type": "file_send_message",
         }
+
+        if detail_type == "group":
+            ob12_event["group_id"] = chat_id
+        elif detail_type == "bot":
+            ob12_event["bot_id"] = chat_id
 
         return ob12_event
 
@@ -478,6 +530,7 @@ class YunhuUserConverter(BaseConverter):
         """
         data = ws_event.get("data", {})
         board = data.get("board", {})
+        cmd = ws_event.get("info", {}).get("cmd", "bot_board_message")
 
         # 提取基本信息
         bot_id = board.get("bot_id", "")
@@ -505,6 +558,7 @@ class YunhuUserConverter(BaseConverter):
             "bot_id": bot_id,
             "bot_name": bot_name,
             "yunhu_user_bot_board": {
+                "action": "dismiss" if cmd == "bot_board_message_dismiss" else "set",
                 "bot_id": bot_id,
                 "chat_id": chat_id,
                 "chat_type": chat_type,
@@ -513,7 +567,7 @@ class YunhuUserConverter(BaseConverter):
                 "last_update_time": last_update_time
             },
             "yunhu_user_raw": ws_event,
-            "yunhu_user_raw_type": "bot_board_message"
+            "yunhu_user_raw_type": cmd
         }
 
         # 添加位置信息
@@ -523,6 +577,128 @@ class YunhuUserConverter(BaseConverter):
             ob12_event["bot_id"] = chat_id
 
         return ob12_event
+
+    def _convert_blocked_notice(self, ws_event: Dict[str, Any]) -> Dict[str, Any]:
+        """被封禁/拦截消息推送（cmd: blocked_message，仅含消息与会话标识）"""
+        data = ws_event.get("data", {})
+        msg = data.get("msg", {})
+        chat_id = msg.get("chat_id", "")
+        chat_type = msg.get("chat_type", 1)
+        event = self._build_notice(
+            ws_event,
+            "yunhu_user_blocked_message",
+            message_id=str(msg.get("msg_id", "") or ""),
+            yunhu_user_blocked={
+                "msg_id": str(msg.get("msg_id", "") or ""),
+                "chat_id": chat_id,
+                "chat_type": chat_type,
+            },
+        )
+        if self._map_chat_type(chat_type) == "group":
+            event["group_id"] = chat_id
+        return event
+
+    def _build_notice(self, ws_event: Dict[str, Any], detail_type: str,
+                      **fields) -> Dict[str, Any]:
+        """构建 notice 事件骨架（self.user_id 由适配器填充）"""
+        event = {
+            "id": self._generate_event_id(ws_event),
+            "time": int(time.time()),
+            "type": "notice",
+            "detail_type": detail_type,
+            "platform": "yunhu_user",
+            "self": {"platform": "yunhu_user", "user_id": ""},
+            "yunhu_user_raw": ws_event,
+            "yunhu_user_raw_type": ws_event.get("info", {}).get("cmd", ""),
+        }
+        event.update(fields)
+        return event
+
+    def _convert_invite_apply(self, ws_event: Dict[str, Any]) -> Dict[str, Any]:
+        """有人邀请我（cmd: invite_apply，仅状态，不含邀请人信息）"""
+        return self._build_notice(ws_event, "yunhu_user_invite_apply")
+
+    def _convert_live_message(self, ws_event: Dict[str, Any]) -> Dict[str, Any]:
+        """音视频事件推送（cmd: live_*）"""
+        data = ws_event.get("data", {})
+        chat_id = data.get("chat_id", "")
+        chat_type = data.get("chat_type", 1)
+        typ = data.get("typ", "") or ws_event.get("info", {}).get("cmd", "")
+        event = self._build_notice(
+            ws_event,
+            "yunhu_user_live",
+            user_id=data.get("user_id", ""),
+            yunhu_user_live={
+                "room_id": data.get("room_id", ""),
+                "user_id": data.get("user_id", ""),
+                "chat_id": chat_id,
+                "chat_type": chat_type,
+                "typ": typ,
+                "data": data.get("data", ""),
+            },
+        )
+        if self._map_chat_type(chat_type) == "group":
+            event["group_id"] = chat_id
+        return event
+
+    def _convert_risk_warning(self, ws_event: Dict[str, Any]) -> Dict[str, Any]:
+        """风险警告（cmd: risk_warning）"""
+        data = ws_event.get("data", {})
+        chat_id = data.get("chat_id", "")
+        chat_type = data.get("chat_type", 1)
+        event = self._build_notice(
+            ws_event,
+            "yunhu_user_risk_warning",
+            yunhu_user_risk_warning={
+                "chat_id": chat_id,
+                "chat_type": chat_type,
+                "content": data.get("content", ""),
+            },
+        )
+        if self._map_chat_type(chat_type) == "group":
+            event["group_id"] = chat_id
+        return event
+
+    def _convert_group_live_invite(self, ws_event: Dict[str, Any]) -> Dict[str, Any]:
+        """群语音邀请（cmd: group_live_invite_add）"""
+        data = ws_event.get("data", {})
+        chat_id = data.get("chat_id", "")
+        chat_type = data.get("chat_type", 1)
+        event = self._build_notice(
+            ws_event,
+            "yunhu_user_live_invite",
+            user_id=data.get("user_id", ""),
+            user_nickname=data.get("nickname", ""),
+            yunhu_user_live_invite={
+                "room_id": data.get("room_id", ""),
+                "user_id": data.get("user_id", ""),
+                "chat_id": chat_id,
+                "chat_type": chat_type,
+                "typ": data.get("typ", ""),
+                "token": data.get("token", ""),
+                "avatar_url": data.get("avatar_url", ""),
+                "nickname": data.get("nickname", ""),
+            },
+        )
+        if self._map_chat_type(chat_type) == "group":
+            event["group_id"] = chat_id
+        return event
+
+    def _convert_signal_message(self, ws_event: Dict[str, Any]) -> Dict[str, Any]:
+        """通用信令消息（cmd: new/bye/offer/answer/candidate/leave/keepalive）"""
+        data = ws_event.get("data", {})
+        return self._build_notice(
+            ws_event,
+            "yunhu_user_signal",
+            user_id=data.get("user_id", ""),
+            yunhu_user_signal={
+                "cmd": ws_event.get("info", {}).get("cmd", ""),
+                "user_id": data.get("user_id", ""),
+                "other_id": data.get("other_id", ""),
+                "info": data.get("info", ""),
+                "typ": data.get("typ", ""),
+            },
+        )
 
     def _convert_stream_message(self, ws_event: Dict[str, Any]) -> Dict[str, Any]:
         """

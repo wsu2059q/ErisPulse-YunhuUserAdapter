@@ -530,25 +530,66 @@ class YunhuHTTPClient:
 
         return await self._proto_request("/friend/request-list", None, full_pb2.RequestListResponse)
 
-    async def friend_apply(self, user_id: str, description: str = "") -> Dict[str, Any]:
-        """申请添加好友（POST /friend/apply）"""
+    async def friend_apply(self, user_id: str, description: str = "",
+                           chat_type: int = 1) -> Dict[str, Any]:
+        """申请添加好友/群/机器人（POST /friend/apply，chatType: 1-用户 2-群 3-机器人）"""
         return await self._json_request("/friend/apply", {
-            "userId": str(user_id), "description": description,
+            "chatId": str(user_id), "chatType": int(chat_type), "remark": description,
         })
 
-    async def friend_agree_apply(self, user_id: str, description: str = "") -> Dict[str, Any]:
-        """同意好友申请（POST /friend/agree-apply）"""
+    async def resolve_apply_id(self, identifier: str) -> Optional[int]:
+        """在申请列表中把申请 ID 或申请方 user_id 解析为平台申请 ID"""
+        response = await self.friend_request_list()
+        for entry in (response or {}).get("requests") or []:
+            if not isinstance(entry, dict):
+                continue
+            request_id = entry.get("request_id")
+            if str(request_id) == str(identifier) or str(entry.get("inviter_id")) == str(identifier):
+                return request_id
+        return None
+
+    async def friend_handle_apply(self, request_id, agree: int = 1) -> Dict[str, Any]:
+        """处理好友申请（POST /friend/agree-apply，agree: 1-通过 2-拒绝 3-过期 4-已解散）"""
         return await self._json_request("/friend/agree-apply", {
-            "userId": str(user_id), "description": description,
+            "id": int(request_id), "agree": int(agree),
         })
 
-    async def friend_ignore_apply(self, user_id: str) -> Dict[str, Any]:
-        """忽略好友申请（POST /friend/ignore-apply）"""
-        return await self._json_request("/friend/ignore-apply", {"userId": str(user_id)})
+    async def friend_agree_apply(self, user_id: str, description: str = "",
+                                 agree: int = 1) -> Dict[str, Any]:
+        """同意好友申请（兼容旧签名：按申请方 user_id 解析申请 ID）"""
+        request_id = await self.resolve_apply_id(user_id)
+        if request_id is None:
+            return {"code": -1, "msg": "未找到对应申请"}
+        return await self.friend_handle_apply(request_id, agree)
 
-    async def friend_delete(self, user_id: str) -> Dict[str, Any]:
-        """删除好友（POST /friend/delete-friend）"""
-        return await self._json_request("/friend/delete-friend", {"userId": str(user_id)})
+    async def friend_ignore_apply(self, identifier: str) -> Dict[str, Any]:
+        """忽略好友申请（兼容旧签名：按申请方 user_id 解析申请 ID）"""
+        request_id = await self.resolve_apply_id(identifier)
+        if request_id is None:
+            return {"code": -1, "msg": "未找到对应申请"}
+        return await self.friend_ignore_apply_by_id(request_id)
+
+    async def friend_ignore_apply_by_id(self, request_id) -> Dict[str, Any]:
+        """忽略好友申请（POST /friend/ignore-apply）"""
+        return await self._json_request("/friend/ignore-apply", {
+            "id": int(request_id), "ignore": 1,
+        })
+
+    async def friend_delete(self, user_id: str, chat_type: int = 1) -> Dict[str, Any]:
+        """删除好友/群/机器人（POST /friend/delete-friend，chatType: 1/2/3）"""
+        return await self._json_request("/friend/delete-friend", {
+            "chatId": str(user_id), "chatType": int(chat_type),
+        })
+
+    async def friend_delete_request(self, request_id) -> Dict[str, Any]:
+        """删除好友/邀请请求（POST /friend/delete-request）"""
+        return await self._json_request("/friend/delete-request", {"id": int(request_id)})
+
+    async def friend_no_notify(self, chat_id: str, no_notify: int = 1) -> Dict[str, Any]:
+        """设置会话免打扰（POST /friend/no-notify，0-取消 1-设置）"""
+        return await self._json_request("/friend/no-notify", {
+            "chatId": str(chat_id), "noNotify": int(no_notify),
+        })
 
     async def group_info(self, group_id: str) -> Dict[str, Any]:
         """获取群组信息（POST /group/info）"""
@@ -597,11 +638,18 @@ class YunhuHTTPClient:
         request.group_id = str(group_id)
         return await self._proto_request("/group/dismiss-group", request)
 
-    async def group_invite(self, group_id: str, user_ids: list) -> Dict[str, Any]:
-        """邀请用户进群（POST /group/invite）"""
-        return await self._json_request("/group/invite", {
-            "groupId": str(group_id), "userIdList": [str(u) for u in user_ids],
-        })
+    async def group_invite(self, group_id: str, user_ids: list,
+                           chat_type: int = 1) -> Dict[str, Any]:
+        """邀请用户/机器人进群（POST /group/invite，逐个调用，chatType: 1-用户 3-机器人）"""
+        last: Dict[str, Any] = {"code": -1, "msg": "userId 列表为空"}
+        for user_id in user_ids:
+            last = await self._json_request("/group/invite", {
+                "chatId": str(user_id), "chatType": int(chat_type),
+                "groupId": str(group_id),
+            })
+            if isinstance(last, dict) and last.get("code") not in (None, 1):
+                return last
+        return last
 
     async def group_remove_member(self, group_id: str, user_id: str) -> Dict[str, Any]:
         """移出群成员（POST /group/remove-member）"""
@@ -610,10 +658,57 @@ class YunhuHTTPClient:
         })
 
     async def group_gag_member(self, group_id: str, user_id: str, gag_time: int) -> Dict[str, Any]:
-        """禁言群成员（POST /group/gag-member，gag_time 为秒数，0=解除）"""
+        """禁言群成员（POST /group/gag-member，gag 为秒数：0/600/3600/21600/43200/-1）"""
         return await self._json_request("/group/gag-member", {
-            "groupId": str(group_id), "userId": str(user_id), "gagTime": int(gag_time),
+            "groupId": str(group_id), "userId": str(user_id), "gag": int(gag_time),
         })
+
+    async def group_agree_invite(self, request_id, agree: int = 1) -> Dict[str, Any]:
+        """同意进群申请/同意机器人进群（POST /group/agree-invite）"""
+        return await self._json_request("/group/agree-invite", {
+            "id": int(request_id), "agree": int(agree),
+        })
+
+    async def group_remove_bot(self, group_id: str, bot_id: str) -> Dict[str, Any]:
+        """移除群聊内机器人（POST /group/remove-bot）"""
+        return await self._json_request("/group/remove-bot", {
+            "groupId": str(group_id), "botId": str(bot_id),
+        })
+
+    async def group_msg_type_limit(self, group_id: str, types: str) -> Dict[str, Any]:
+        """设置群消息类型限制（POST /group/msg-type-limit，type 为逗号分隔的数字 ID）"""
+        return await self._json_request("/group/msg-type-limit", {
+            "groupId": str(group_id), "type": str(types),
+        })
+
+    async def group_instruction_list(self, group_id: str) -> Dict[str, Any]:
+        """获取群指令列表（POST /group/instruction-list）"""
+        return await self._json_request("/group/instruction-list", {"groupId": str(group_id)})
+
+    async def group_live_room(self, group_id: str) -> Dict[str, Any]:
+        """获取群语音房间列表（POST /group/live-room）"""
+        return await self._json_request("/group/live-room", {"groupId": str(group_id)})
+
+    async def group_edit(self, group_id: str, name: str = "", introduction: str = "",
+                         avatar_url: str = "", direct_join: bool = False,
+                         history_msg: bool = False, category_name: str = "",
+                         category_id: int = 0, private: bool = False,
+                         hide_group_members: bool = False) -> Dict[str, Any]:
+        """编辑群聊信息（POST /group/edit-group，覆盖式更新，需填全量字段）"""
+        from ..proto import full_pb2
+
+        request = full_pb2.EditGroupRequest()
+        request.group_id = str(group_id)
+        request.name = name
+        request.introduction = introduction
+        request.avatar_url = avatar_url
+        request.direct_join = direct_join
+        request.history_msg = history_msg
+        request.category_name = category_name
+        request.category_id = int(category_id)
+        request.private = private
+        request.hide_group_members = hide_group_members
+        return await self._proto_request("/group/edit-group", request)
 
     async def group_bot_list(self, group_id: str) -> Dict[str, Any]:
         """获取群内机器人列表（POST /group/bot-list）"""
@@ -623,12 +718,201 @@ class YunhuHTTPClient:
         request.group_id = str(group_id)
         return await self._proto_request("/group/bot-list", request, full_pb2.BotListResponse)
 
-    async def bot_board(self, target_id: str, chat_type: int, content: str) -> Dict[str, Any]:
-        """设置看板（POST /bot/board）"""
+    async def bot_board(self, target_id: str, chat_type: int,
+                        content: str = "") -> Dict[str, Any]:
+        """获取机器人在会话的看板（POST /bot/board；content 参数保留兼容，不参与请求）"""
         from ..proto import full_pb2
 
         request = full_pb2.BoardRequest()
         request.id = str(target_id)
         request.chat_type = chat_type
-        _ = content  # 看板内容字段见 full.proto BoardRequest/BoardResponse
         return await self._proto_request("/bot/board", request, full_pb2.BoardResponse)
+
+    # ==================== 消息扩展端点 ====================
+
+    async def msg_delete(self, chat_id: str, chat_type: int, msg_id: str) -> Dict[str, Any]:
+        """删除消息（POST /msg/delete，长按删除，区别于撤回）"""
+        return await self._json_request("/msg/delete", {
+            "chatId": str(chat_id), "chatType": int(chat_type), "msgId": str(msg_id),
+        })
+
+    async def msg_forward(self, msg_id: str, chat_type: int,
+                          targets: list) -> Dict[str, Any]:
+        """转发消息（POST /msg/msg-forward，targets: [{chatId, chatType}]）"""
+        return await self._json_request("/msg/msg-forward", {
+            "msgId": str(msg_id),
+            "chatType": int(chat_type),
+            "receive": [
+                {"chatId": str(t.get("chatId", t.get("chat_id", ""))),
+                 "chatType": int(t.get("chatType", t.get("chat_type", 1)))}
+                for t in targets if isinstance(t, dict)
+            ],
+        })
+
+    async def a2ui_form_report(self, msg_id: str, chat_type: int, chat_id: str,
+                               sender_id: str, action_name: str,
+                               source_component_id: str, form_context: dict,
+                               interaction_json: str = "") -> Dict[str, Any]:
+        """触发 A2UI 表单提交信息（POST /msg/a2ui-form-report）"""
+        import json
+
+        if isinstance(interaction_json, (dict, list)):
+            interaction_json = json.dumps(interaction_json, ensure_ascii=False)
+        return await self._json_request("/msg/a2ui-form-report", {
+            "msgId": str(msg_id),
+            "chatType": int(chat_type),
+            "chatId": str(chat_id),
+            "senderId": str(sender_id),
+            "actionName": action_name,
+            "sourceComponentId": source_component_id,
+            "formContext": form_context or {},
+            "interactionJson": interaction_json,
+        })
+
+    async def file_download_record(self, msg_id: str, download_path: str) -> Dict[str, Any]:
+        """记录文件消息下载（POST /msg/file-download-record）"""
+        return await self._json_request("/msg/file-download-record", {
+            "msgId": str(msg_id), "downloadPath": str(download_path),
+        })
+
+    async def pic_list_msg_by_mid_seq(self, image_id: int, chat_type: int, chat_id: str,
+                                      earlier_quantities: int = 10,
+                                      latest_quantities: int = 10) -> Dict[str, Any]:
+        """获取消息列表内的图片（POST /msg/pic-list-message-by-mid-seq）"""
+        from ..proto import full_pb2
+
+        request = full_pb2.PicListMsgByMidSeqRequest()
+        request.image_id = int(image_id)
+        request.chat_type = int(chat_type)
+        request.chat_id = str(chat_id)
+        request.earlier_quantities = int(earlier_quantities)
+        request.latest_quantities = int(latest_quantities)
+        return await self._proto_request(
+            "/msg/pic-list-message-by-mid-seq", request, full_pb2.ListMsgResponse
+        )
+
+    # ==================== 群标签端点（用户侧 /group-tag） ====================
+
+    async def group_tag_list(self, group_id: str, size: int = 20, page: int = 1,
+                             tag: str = "") -> Dict[str, Any]:
+        """获取群组标签列表（POST /group-tag/list）"""
+        return await self._json_request("/group-tag/list", {
+            "groupId": str(group_id), "size": int(size),
+            "page": int(page), "tag": tag,
+        })
+
+    async def group_tag_create(self, group_id: str, tag: str, color: str = "",
+                               desc: str = "", sort: int = 0) -> Dict[str, Any]:
+        """新增群组标签（POST /group-tag/create）"""
+        return await self._json_request("/group-tag/create", {
+            "groupId": str(group_id), "tag": tag,
+            "color": color, "desc": desc, "sort": int(sort),
+        })
+
+    async def group_tag_edit(self, tag_id: int, group_id: str, tag: str,
+                             color: str = "", desc: str = "", sort: int = 0) -> Dict[str, Any]:
+        """编辑群组标签（POST /group-tag/edit）"""
+        return await self._json_request("/group-tag/edit", {
+            "id": int(tag_id), "groupId": str(group_id), "tag": tag,
+            "color": color, "desc": desc, "sort": int(sort),
+        })
+
+    async def group_tag_delete(self, tag_id: int) -> Dict[str, Any]:
+        """删除群组标签（POST /group-tag/delete）"""
+        return await self._json_request("/group-tag/delete", {"id": int(tag_id)})
+
+    async def group_tag_relate(self, user_id: str, tag_group_id: int) -> Dict[str, Any]:
+        """关联用户标签（POST /group-tag/relate）"""
+        return await self._json_request("/group-tag/relate", {
+            "userId": str(user_id), "tagGroupId": int(tag_group_id),
+        })
+
+    async def group_tag_relate_cancel(self, user_id: str, tag_group_id: int) -> Dict[str, Any]:
+        """取消关联用户标签（POST /group-tag/relate-cancel）"""
+        return await self._json_request("/group-tag/relate-cancel", {
+            "userId": str(user_id), "tagGroupId": int(tag_group_id),
+        })
+
+    async def group_tag_members(self, group_id: str, tag_id: int,
+                                size: int = 20, page: int = 1) -> Dict[str, Any]:
+        """获取标签绑定的用户列表（POST /group-tag/members）"""
+        from ..proto import full_pb2
+
+        request = full_pb2.TagMemberRequest()
+        request.group_id = str(group_id)
+        request.tag_id = int(tag_id)
+        request.data.size = int(size)
+        request.data.page = int(page)
+        return await self._proto_request(
+            "/group-tag/members", request, full_pb2.ListMemberResponse
+        )
+
+    # ==================== 会话管理端点 ====================
+
+    async def conversation_dismiss_notification(self, chat_id: str) -> Dict[str, Any]:
+        """将对话设为已读（POST /conversation/dismiss-notification）"""
+        return await self._json_request(
+            "/conversation/dismiss-notification", {"chatId": str(chat_id)}
+        )
+
+    async def conversation_sort_change(self, user_id: str) -> Dict[str, Any]:
+        """更改对话排序（POST /conversation/sort-change）"""
+        return await self._json_request("/conversation/sort-change", {"userId": str(user_id)})
+
+    async def conversation_remove(self, chat_id: str) -> Dict[str, Any]:
+        """删除对话（POST /conversation/remove）"""
+        return await self._json_request("/conversation/remove", {"chatId": str(chat_id)})
+
+    # ==================== 用户扩展端点 ====================
+
+    async def user_clients(self) -> Dict[str, Any]:
+        """获取在线设备列表（GET /user/clients）"""
+        from ..proto import full_pb2
+
+        url = f"{self.BASE_URL}/user/clients"
+        resp = await client.get(url, headers=self._get_headers(), timeout=self.timeout)
+        raw = await resp.read()
+        result = full_pb2.ClientsResponse()
+        result.ParseFromString(raw)
+        from google.protobuf import json_format
+
+        return json_format.MessageToDict(result, preserving_proto_field_name=True)
+
+    async def user_device_offline(self, device_id: str) -> Dict[str, Any]:
+        """下线设备（POST /user/device-offline）"""
+        return await self._json_request("/user/device-offline", {"deviceId": str(device_id)})
+
+    async def user_logout(self, device_id: str) -> Dict[str, Any]:
+        """退出登录（POST /user/logout）"""
+        return await self._json_request("/user/logout", {"device-id": str(device_id)})
+
+    async def user_get_data(self) -> Dict[str, Any]:
+        """获取自身个人资料（POST /user/get-user-data）"""
+        return await self._json_request("/user/get-user-data", {})
+
+    async def user_save_data(self, **fields) -> Dict[str, Any]:
+        """修改自身个人资料（POST /user/save-user-data）"""
+        allowed = {
+            "introduction", "gender", "birthday", "province",
+            "city", "district", "locationCode",
+        }
+        payload = {k: v for k, v in fields.items() if k in allowed}
+        return await self._json_request("/user/save-user-data", payload)
+
+    async def user_save_remarks(self, friend_id: str, name: str = "",
+                                phone: str = "", others=None) -> Dict[str, Any]:
+        """设置好友备注（POST /user/save-user-remarks）"""
+        import json
+
+        if isinstance(others, (list, dict)):
+            others = json.dumps(others, ensure_ascii=False)
+        return await self._json_request("/user/save-user-remarks", {
+            "friendId": str(friend_id), "name": name,
+            "phone": phone, "others": others or "",
+        })
+
+    async def user_ban_appeal(self, reason: str, user_id: str) -> Dict[str, Any]:
+        """封禁申诉（POST /user/ban-appeal）"""
+        return await self._json_request("/user/ban-appeal", {
+            "reason": reason, "userId": str(user_id),
+        })

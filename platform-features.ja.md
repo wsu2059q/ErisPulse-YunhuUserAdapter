@@ -8,9 +8,9 @@ YunhuUserAdapter は云湖ユーザーアカウントプロトコルに基づく
 
 ## ドキュメント情報
 
-- 対応モジュールバージョン: 4.6.2
+- 対応モジュールバージョン: 4.7.0
 - メンテナー: wsu2059
-- 最終更新: 2026-12-11
+- 最終更新: 2026-12-13
 
 ## 基本情報
 
@@ -32,6 +32,16 @@ YunhuUserAdapter は云湖ユーザーアカウントプロトコルに基づく
   - セッション：セッションリスト；メッセージ：リスト / 撤回 / ボタン報告
 - **フレームワークソフト依存**：実行時に ErisPulse>=2.7.1 を検出して通知。起動時にバージョンログを出力
 
+## v4.7.0 プロトコルと契約のアップグレード
+
+- **リクエストボディを yhchatAPI ドキュメントに整合**：`friend/apply` → `{chatId, chatType, remark}`；`agree-apply`/`ignore-apply` → `{id, agree/ignore}`；`delete-friend` → `{chatId, chatType}`；`group/invite` はメンバー毎に `{chatId, chatType, groupId}`；`gag-member` → `gag`
+- **フレンド申請 request_id**：合成イベントはプラットフォーム申請 ID を使用（申請者 user_id 解決はフォールバック）。`Request.accept/reject` がエンドツーエンドで動作
+- **WS ログインプラットフォーム**：値を正規化（`mac`→`macos`、`web`→`Web`、`fuchsia` を追加）
+- **WS イベント拡張**：`blocked_message`、`bot_board_message_dismiss`、`invite_apply`、`live_*`、`risk_warning`、`group_live_invite_add`、汎用シグナリング
+- **メッセージフィールド**：受信 @（Content `at`）、`post_image_url`、`video_duration`、`live_*`；送信レスポンスに `sequence` / `live_join_token`
+- **標準アクション**：`get_user_info`、`get_friend_list`、`get_group_list`、`get_group_member_info`、`set_group_name`、`upload_file`、`get_file` を追加。`get_group_info` / `get_group_member_list` は正規化 data を返す
+- **エンドポイント拡張**：メッセージ削除/転送/A2UI 送信/画像一覧/ダウンロード記録、グループタグ一式、グループメッセージ種別制限/グループ編集/ボット削除/招待承認/コマンド一覧/ボイスルーム、会話既読/並び替え/削除、フレンド通知オフ/申請削除、オンラインデバイス/デバイスオフライン/ログアウト/プロフィール/フレンドメモ/異議申し立て
+
 ## 接続済みプラットフォーム機能一覧
 
 ### イベント受信（WebSocket、protobuf エンコード）
@@ -41,7 +51,14 @@ YunhuUserAdapter は云湖ユーザーアカウントプロトコルに基づく
 | `push_message` | `message` | プライベート/グループ/Bot セッションメッセージ（テキスト/HTML/Markdown/画像/動画/音声/ファイル/スタンプ/フォーム/記事/ステッカー/ボタン/A2UI） |
 | `edit_message` | `notice` (`message_edit`) | メッセージ編集通知 |
 | `file_send_message` | `notice` (`yunhu_user_file_send`) | スーパーファイル共有 |
-| `bot_board_message` | `notice` (`yunhu_user_bot_board`) | ボット掲示板 |
+| `bot_board_message` | `notice` (`yunhu_user_bot_board`) | ボット掲示板（action=set） |
+| `bot_board_message_dismiss` | `notice` (`yunhu_user_bot_board`) | ボット掲示板の解除（action=dismiss） |
+| `blocked_message` | `notice` (`yunhu_user_blocked_message`) | ブロック/封禁メッセージ |
+| `invite_apply` | `notice` (`yunhu_user_invite_apply`) | 招待あり（状態のみ） |
+| `live_*` | `notice` (`yunhu_user_live`) | 音声/ビデオ通話イベント |
+| `risk_warning` | `notice` (`yunhu_user_risk_warning`) | リスク警告 |
+| `group_live_invite_add` | `notice` (`yunhu_user_live_invite`) | グループ音声招待 |
+| `new`/`bye`/`offer`/`answer`/`candidate`/`leave`/`keepalive` | `notice` (`yunhu_user_signal`) | 汎用シグナリング |
 
 ### Api DSL メソッド対照（YunhuHTTPClient → ユーザー API v1 エンドポイント）
 
@@ -53,17 +70,17 @@ YunhuUserAdapter は云湖ユーザーアカウントプロトコルに基づく
 | ユーザー | `edit_avatar(url)` | `/user/edit-avatar` | 自分のアバターを変更 |
 | フレンド | `get_friend_address_book(md5)` | `/friend/address-book-list` | アドレス帳（カーソルページング） |
 | フレンド | `get_friend_requests()` | `/friend/request-list` | フレンド/グループ参加申請リスト |
-| フレンド | `friend_apply(user_id, desc)` | `/friend/apply` | フレンド追加を申請 |
-| フレンド | `friend_agree_apply(user_id)` | `/friend/agree-apply` | フレンド申請を承認 |
-| フレンド | `friend_ignore_apply(user_id)` | `/friend/ignore-apply` | フレンド申請を無視 |
-| フレンド | `friend_delete(user_id)` | `/friend/delete-friend` | フレンドを削除 |
+| フレンド | `friend_apply(user_id, desc, chat_type=1)` | `/friend/apply` | 追加申請（chatId/chatType/remark） |
+| フレンド | `friend_agree_apply(id)` / `friend_handle_apply(id, agree)` | `/friend/agree-apply` | プラットフォーム申請 ID で処理 |
+| フレンド | `friend_ignore_apply(id)` / `friend_ignore_apply_by_id(id)` | `/friend/ignore-apply` | 申請を無視 |
+| フレンド | `friend_delete(user_id, chat_type=1)` | `/friend/delete-friend` | フレンド/グループ/ボットを削除 |
 | グループ | `get_group_info(group_id)` | `/group/info` | グループ情報 |
 | グループ | `get_group_member_list(group_id)` | `/group/list-member` | グループメンバーリスト（キーワード対応） |
 | グループ | `create_group(name, ...)` | `/group/create-group` | グループを作成 |
 | グループ | `dismiss_group(group_id)` | `/group/dismiss-group` | グループを解散 |
-| グループ | `group_invite(group_id, user_ids)` | `/group/invite` | グループに招待 |
+| グループ | `group_invite(group_id, user_ids, chat_type=1)` | `/group/invite` | メンバー毎に招待 |
 | グループ | `group_remove_member(group_id, user_id)` | `/group/remove-member` | グループメンバーを退出させる |
-| グループ | `group_gag_member(group_id, user_id, 秒)` | `/group/gag-member` | グループメンバーをミュート（0=解除） |
+| グループ | `group_gag_member(group_id, user_id, 秒)` | `/group/gag-member` | グループメンバーをミュート（フィールド `gag`、0=解除） |
 | グループ | `get_group_bot_list(group_id)` | `/group/bot-list` | グループ内ボットリスト |
 | セッション | `get_conversation_list(md5)` | `/conversation/list` | セッションリスト（カーソルページング） |
 | メッセージ | `get_message_list(chat_id, chat_type, ...)` | `/msg/list-message` | メッセージリスト（複数のページング変種は HTTP クライアント参照） |
@@ -103,7 +120,7 @@ await yunhu_user.Api.delete_message(msg_id, chat_id, chat_type)  # 撤回
 - **アカウント設定**：`poll_friend_requests = true`（デフォルトオン）、`poll_interval = 60`（ポーリング間隔秒、最小 5 秒）。`false` でポーリングをオフにできる
 - **ポーリングロジック**：間隔ごとに `/friend/request-list` を取得し、**新規申請**を diff で抽出して標準 request イベントを合成：
   - `type="request"`、`detail_type="friend"`
-  - `request_id` = **申請側 user_id**
+  - `request_id` = **プラットフォーム申請 ID**（申請者 user_id 解決はフォールバック）
   - `user_nickname` / `comment` は申請プロフィール由来。元エントリは `yunhu_user_raw` に保持
 - **イベント重複排除**：処理済みの申請は重複イベントを生成しない
 
