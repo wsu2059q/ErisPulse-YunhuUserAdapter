@@ -8,9 +8,9 @@ YunhuUserAdapter 是基於雲湖用戶帳戶協定構建的適配器，透過用
 
 ## 文件資訊
 
-- 對應模組版本: 4.6.2
+- 對應模組版本: 4.7.0
 - 維護者: wsu2059
-- 最後更新: 2026-12-11
+- 最後更新: 2026-12-13
 
 ## 基本資訊
 
@@ -32,6 +32,16 @@ YunhuUserAdapter 是基於雲湖用戶帳戶協定構建的適配器，透過用
   - 會話：會話列表；訊息：列表 / 撤回 / 按鈕上報
 - **框架軟依賴**：執行時檢測 ErisPulse>=2.7.1 並提示；啟動輸出版本日誌
 
+## v4.7.0 協議與契約升級
+
+- **請求體對齊 yhchatAPI 文件**：`friend/apply` → `{chatId, chatType, remark}`；`agree-apply`/`ignore-apply` → `{id, agree/ignore}`；`delete-friend` → `{chatId, chatType}`；`group/invite` 逐成員 `{chatId, chatType, groupId}`；`gag-member` → `gag`
+- **好友申請 request_id**：合成事件改用平台申請 ID（兼容按申請方 user_id 解析），`Request.accept/reject` 端到端可用
+- **WS 登入平台**：取值正規化（`mac`→`macos`、`web`→`Web`，新增 `fuchsia`）
+- **WS 事件擴展**：`blocked_message`、`bot_board_message_dismiss`、`invite_apply`、`live_*`、`risk_warning`、`group_live_invite_add`、通用信令
+- **訊息欄位**：入站 @（Content `at`）、`post_image_url`、`video_duration`、`live_*`；發送回應補充 `sequence` / `live_join_token`
+- **標準動作**：新增 `get_user_info`、`get_friend_list`、`get_group_list`、`get_group_member_info`、`set_group_name`、`upload_file`、`get_file`；`get_group_info` / `get_group_member_list` 返回正規化 data
+- **端點擴展**：訊息刪除/轉發/A2UI 提交/圖片列表/下載記錄、群標籤全套、群訊息類型限制/編輯群資訊/移除機器人/同意進群/指令列表/語音房間、會話已讀/排序/刪除、好友免打擾/刪除申請、線上裝置/下線裝置/登出/個人資料/好友備註/封禁申訴
+
 ## 已對接平台功能清單
 
 ### 事件接收（WebSocket，protobuf 編碼）
@@ -41,7 +51,14 @@ YunhuUserAdapter 是基於雲湖用戶帳戶協定構建的適配器，透過用
 | `push_message` | `message` | 私聊/群聊/Bot 會話訊息（文本/HTML/Markdown/圖片/視訊/語音/文件/表情/表單/文章/貼紙/按鈕/A2UI） |
 | `edit_message` | `notice` (`message_edit`) | 訊息編輯通知 |
 | `file_send_message` | `notice` (`yunhu_user_file_send`) | 超級文件分享 |
-| `bot_board_message` | `notice` (`yunhu_user_bot_board`) | 機器人公告看板 |
+| `bot_board_message` | `notice` (`yunhu_user_bot_board`) | 機器人公告看板（action=set） |
+| `bot_board_message_dismiss` | `notice` (`yunhu_user_bot_board`) | 機器人看板撤銷（action=dismiss） |
+| `blocked_message` | `notice` (`yunhu_user_blocked_message`) | 被攔截/封禁訊息 |
+| `invite_apply` | `notice` (`yunhu_user_invite_apply`) | 有人邀請我（僅狀態） |
+| `live_*` | `notice` (`yunhu_user_live`) | 音視訊通話事件 |
+| `risk_warning` | `notice` (`yunhu_user_risk_warning`) | 風險警告 |
+| `group_live_invite_add` | `notice` (`yunhu_user_live_invite`) | 群語音邀請 |
+| `new`/`bye`/`offer`/`answer`/`candidate`/`leave`/`keepalive` | `notice` (`yunhu_user_signal`) | 通用信令 |
 
 ### Api DSL 方法對照（ YunhuHTTPClient → 用戶API v1 端點 ）
 
@@ -53,15 +70,15 @@ YunhuUserAdapter 是基於雲湖用戶帳戶協定構建的適配器，透過用
 | 用戶 | `edit_avatar(url)` | `/user/edit-avatar` | 修改自己頭像 |
 | 好友 | `get_friend_address_book(md5)` | `/friend/address-book-list` | 通訊錄（遊標翻頁） |
 | 好友 | `get_friend_requests()` | `/friend/request-list` | 好友/加群申請列表 |
-| 好友 | `friend_apply(user_id, desc)` | `/friend/apply` | 申請添加好友 |
-| 好友 | `friend_agree_apply(user_id)` | `/friend/agree-apply` | 同意好友申請 |
-| 好友 | `friend_ignore_apply(user_id)` | `/friend/ignore-apply` | 忽略好友申請 |
-| 好友 | `friend_delete(user_id)` | `/friend/delete-friend` | 刪除好友 |
+| 好友 | `friend_apply(user_id, desc, chat_type=1)` | `/friend/apply` | 申請添加（chatId/chatType/remark） |
+| 好友 | `friend_agree_apply(id)` / `friend_handle_apply(id, agree)` | `/friend/agree-apply` | 按平台申請 ID 處理 |
+| 好友 | `friend_ignore_apply(id)` / `friend_ignore_apply_by_id(id)` | `/friend/ignore-apply` | 忽略申請 |
+| 好友 | `friend_delete(user_id, chat_type=1)` | `/friend/delete-friend` | 刪除好友/群/機器人 |
 | 群組 | `get_group_info(group_id)` | `/group/info` | 群組資訊 |
 | 群組 | `get_group_member_list(group_id)` | `/group/list-member` | 群成員列表（支援關鍵詞） |
 | 群組 | `create_group(name, ...)` | `/group/create-group` | 建立群組 |
 | 群組 | `dismiss_group(group_id)` | `/group/dismiss-group` | 解散群組 |
-| 群組 | `group_invite(group_id, user_ids)` | `/group/invite` | 邀請進群 |
+| 群組 | `group_invite(group_id, user_ids, chat_type=1)` | `/group/invite` | 逐成員邀請進群 |
 | 群組 | `group_remove_member(group_id, user_id)` | `/group/remove-member` | 移出群成員 |
 | 群組 | `group_gag_member(group_id, user_id, 秒)` | `/group/gag-member` | 禁言群成員（0=解除） |
 | 群組 | `get_group_bot_list(group_id)` | `/group/bot-list` | 群內機器人列表 |
@@ -103,7 +120,7 @@ await yunhu_user.Api.delete_message(msg_id, chat_id, chat_type)  # 撤回
 - **帳戶配置**：`poll_friend_requests = true`（預設開啟）、`poll_interval = 60`（輪詢間隔秒，最小 5 秒）；設為 `false` 可關閉輪詢
 - **輪詢邏輯**：按間隔拉取 `/friend/request-list`，diff 出**新增申請**後合成標準 request 事件：
   - `type="request"`、`detail_type="friend"`
-  - `request_id` = **申請方 user_id**
+  - `request_id` = **平台申請 ID**（兼容按申請方 user_id 解析）
   - `user_nickname` / `comment` 來自申請資料，原始條目保留在 `yunhu_user_raw`
 - **事件去重**：已處理的申請不會重複產出事件
 

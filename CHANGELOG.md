@@ -4,6 +4,32 @@
 
 ---
 
+## [4.7.0] - 2026-12-13
+
+### 修复
+
+- 好友/群组 JSON 接口请求体对齐 yhchatAPI 文档：`friend/apply` 使用 `{chatId, chatType, remark}`，`agree-apply`/`ignore-apply` 使用 `{id, agree/ignore}`，`delete-friend` 使用 `{chatId, chatType}`，`group/invite` 逐成员 `{chatId, chatType, groupId}`，`gag-member` 使用 `gag`
+- 好友申请事件 `request_id` 改为平台申请 ID（兼容按申请方 user_id 解析），`Request.accept/reject` 端到端可用
+- 响应格式化兼容 JSON `{code, msg}` 响应；WS 登录失败日志附带 `banReason`
+
+### 变更
+
+- **行为变更**：WS 登录平台取值归一化（`mac`→`macos`、`web`→`Web`，新增 `fuchsia` 选项）
+- **行为变更**：`file_send_message` 对齐官方 FileSend 结构（data 直接包含 `user_id/chat_id/chat_type/typ/data/send_did/session_id`）
+- **行为变更**：protobuf 最低版本提升至 `7.35.1`（与重新生成的 pb2 gencode 一致）
+- **行为变更**：`Api.get_group_info` / `get_group_member_list` 返回归一化的标准 data（此前为原始响应嵌套）；`delete_message` 参数可缺省，缺失返回 10003
+- `get_supported_actions` 声明扩展
+
+### 新增
+
+- WS 事件：`blocked_message`、`bot_board_message_dismiss`、`invite_apply`、`live_*`、`risk_warning`、`group_live_invite_add`、通用信令（new/bye/offer/answer/candidate/leave/keepalive）与内容类型 9/10/12/13
+- 入站 @ 解析（proto Content 补 `at` 字段）、`post_image_url`、`video_duration`、`live_*` 等字段；发送响应补充 `sequence` / `live_join_token`
+- 标准动作：`get_user_info`、`get_friend_list`、`get_group_list`、`get_group_member_info`、`set_group_name`、`upload_file`、`get_file`
+- 扩展端点：`msg/delete`、`msg/msg-forward`、`msg/a2ui-form-report`、`msg/pic-list-message-by-mid-seq`、`msg/file-download-record`；`group-tag/*` 全套；`group/msg-type-limit`、`edit-group`、`remove-bot`、`agree-invite`、`instruction-list`、`live-room`；会话已读/排序/删除；好友免打扰/删除申请；在线设备/下线设备/退出登录/个人资料/好友备注/封禁申诉
+- `proto/source` 补齐官方字段口径（消息名与字段注释），`msg_pb2` / `ws_pb2` 重新生成
+
+---
+
 ## [4.6.5] - 2026-12-11
 
 - 声明 `min_sdk_version = "2.7.1"`：ErisPulse 低于该版本时加载期报错并跳过本适配器。

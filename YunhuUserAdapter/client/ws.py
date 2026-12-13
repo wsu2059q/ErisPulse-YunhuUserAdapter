@@ -148,24 +148,41 @@ class YunhuWSClient:
         """解析 protobuf 帧为事件字典；坏帧 debug 留痕并返回 None（不打印帧内容）"""
         cmd_map = {
             "push_message": ws_pb2.push_message,
+            "blocked_message": ws_pb2.push_message,
             "edit_message": ws_pb2.edit_message,
             "file_send_message": ws_pb2.file_send_message,
             "bot_board_message": ws_pb2.bot_board_message,
+            "bot_board_message_dismiss": ws_pb2.bot_board_message,
             "stream_message": ws_pb2.stream_message,
             "draft_input": ws_pb2.draft_input,
+            "invite_apply": ws_pb2.invite_apply,
+            "risk_warning": ws_pb2.risk_warning,
+            "group_live_invite_add": ws_pb2.group_live_invite_add,
+            "new": ws_pb2.common_message,
+            "bye": ws_pb2.common_message,
+            "offer": ws_pb2.common_message,
+            "answer": ws_pb2.common_message,
+            "candidate": ws_pb2.common_message,
+            "leave": ws_pb2.common_message,
+            "keepalive": ws_pb2.common_message,
         }
 
         try:
             msg_temp = ws_pb2.heartbeat_ack()
             msg_temp.ParseFromString(message)
 
-            if self._should_filter_by_cmd(msg_temp.info.cmd):
+            cmd = msg_temp.info.cmd
+            if self._should_filter_by_cmd(cmd):
                 return None
 
-            if msg_temp.info.cmd == "heartbeat_ack":
+            if cmd == "heartbeat_ack":
                 return json_format.MessageToDict(msg_temp, preserving_proto_field_name=True)
-            elif msg_temp.info.cmd in cmd_map:
-                msg_class = cmd_map[msg_temp.info.cmd]
+            elif cmd.startswith("live_"):
+                msg_data = ws_pb2.live_message()
+                msg_data.ParseFromString(message)
+                return json_format.MessageToDict(msg_data, preserving_proto_field_name=True)
+            elif cmd in cmd_map:
+                msg_class = cmd_map[cmd]
                 msg_data = msg_class()
                 msg_data.ParseFromString(message)
                 return json_format.MessageToDict(msg_data, preserving_proto_field_name=True)

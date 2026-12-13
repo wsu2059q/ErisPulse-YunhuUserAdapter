@@ -1,6 +1,6 @@
 [project]
 name = "ErisPulse-YunhuUserAdapter"
-version = "4.6.5"
+version = "4.7.0"
 description = "云湖用户账户驱动适配器，支持通过用户账号与云湖平台交互"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -9,7 +9,7 @@ authors = [
 ]
 
 dependencies = [
-    "protobuf>=6.31.1",
+    "protobuf>=7.35.1",
     "mutagen>=1.47.0",
     "filetype>=1.2.0",
 ]

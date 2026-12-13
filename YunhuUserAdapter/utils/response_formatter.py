@@ -80,9 +80,15 @@ class ResponseFormatter:
                 str(response)
             )
 
-        # 检查 status 字段
+        # 检查 status 字段；JSON 端点直接返回 {code, msg}
         status = response.get("status")
-        if not status or not isinstance(status, dict):
+        if status and isinstance(status, dict):
+            code = status.get("code")
+            error_msg = status.get("msg", "未知错误")
+        elif "code" in response:
+            code = response.get("code")
+            error_msg = response.get("msg", "未知错误")
+        else:
             return ResponseFormatter.failed(
                 34100,
                 "响应缺少status字段",
@@ -90,7 +96,6 @@ class ResponseFormatter:
             )
 
         # 检查 code 字段
-        code = status.get("code")
         if code is None:
             return ResponseFormatter.failed(
                 34100,
@@ -120,7 +125,6 @@ class ResponseFormatter:
         
         # 处理失败情况（平台业务失败统一 34100）
         else:
-            error_msg = status.get("msg", "未知错误")
             return ResponseFormatter.failed(
                 34100,
                 error_msg,

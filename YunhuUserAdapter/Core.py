@@ -1,4 +1,5 @@
 import asyncio
+import inspect
 import time
 import uuid
 from typing import Dict, Any, Optional
@@ -18,7 +19,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.5"
+__version__ = "4.7.0"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -102,11 +103,12 @@ class YunhuUserAccountConfig(BotAccountConfig):
                 "order": 4,
                 "options": [
                     {"label": "Windows", "value": "windows"},
-                    {"label": "Mac", "value": "mac"},
+                    {"label": "macOS", "value": "macos"},
                     {"label": "Linux", "value": "linux"},
                     {"label": "Android", "value": "android"},
                     {"label": "iOS", "value": "ios"},
-                    {"label": "Web", "value": "web"},
+                    {"label": "Fuchsia", "value": "fuchsia"},
+                    {"label": "Web", "value": "Web"},
                 ],
             },
         },
@@ -323,6 +325,59 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             raw = await self._http.get_user(user_id)
             return self._adapter.make_response(data=raw, raw=raw if isinstance(raw, dict) else None)
 
+        async def get_user_info(self, user_id: str) -> dict:
+            """获取用户信息（标准动作，归一化 user_id/user_name/user_displayname/user_remark）"""
+            raw = await self._http.get_user(user_id)
+            status = raw.get("status") or {}
+            if status.get("code") != 1:
+                retcode = 10002 if status.get("code") == 4402 else 34100
+                return self._adapter.make_error(
+                    retcode=retcode,
+                    message=str(status.get("msg") or "获取用户信息失败"),
+                    raw=raw,
+                )
+            d = raw.get("data") or {}
+            remark_info = d.get("remark_info") or {}
+            return self._adapter.make_response(
+                data={
+                    "user_id": str(d.get("id", "")),
+                    "user_name": d.get("name", ""),
+                    "user_displayname": d.get("name", ""),
+                    "user_remark": remark_info.get("remark_name", ""),
+                    "user_avatar": d.get("avatar_url", ""),
+                },
+                raw=raw,
+            )
+
+        async def get_friend_list(self) -> dict:
+            """获取好友列表（标准动作，来源通讯录 chat_type=1）"""
+            raw = await self._http.friend_address_book()
+            status = raw.get("status") or {}
+            if status.get("code") != 1:
+                return self._adapter.make_error(
+                    retcode=34100, message=str(status.get("msg") or "获取通讯录失败"), raw=raw
+                )
+            friends = []
+            for group in raw.get("data") or []:
+                if not isinstance(group, dict):
+                    continue
+                if int(group.get("chat_type") or 1) != 1:
+                    continue
+                for item in group.get("data") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    name = item.get("name", "")
+                    friends.append(
+                        {
+                            "user_id": str(item.get("chat_id", "")),
+                            "user_name": name,
+                            "user_displayname": name,
+                            "user_remark": item.get("remark", ""),
+                            "user_avatar": item.get("avatar_url", ""),
+                        }
+                    )
+            return self._adapter.make_response(data=friends, raw=raw)
+
         async def edit_nickname(self, nickname: str) -> dict:
             return await self._wrap_platform(self._http.edit_nickname(nickname))
 
@@ -337,8 +392,11 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             """获取好友/加群申请列表"""
             return await self._wrap_platform(self._http.friend_request_list())
 
-        async def friend_apply(self, user_id: str, description: str = "") -> dict:
-            return await self._wrap_platform(self._http.friend_apply(user_id, description))
+        async def friend_apply(self, user_id: str, description: str = "",
+                               chat_type: int = 1) -> dict:
+            return await self._wrap_platform(
+                self._http.friend_apply(user_id, description, chat_type)
+            )
 
         async def friend_agree_apply(self, user_id: str, description: str = "") -> dict:
             return await self._wrap_platform(self._http.friend_agree_apply(user_id, description))
@@ -346,14 +404,156 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         async def friend_ignore_apply(self, user_id: str) -> dict:
             return await self._wrap_platform(self._http.friend_ignore_apply(user_id))
 
-        async def friend_delete(self, user_id: str) -> dict:
-            return await self._wrap_platform(self._http.friend_delete(user_id))
+        async def friend_delete(self, user_id: str, chat_type: int = 1) -> dict:
+            return await self._wrap_platform(self._http.friend_delete(user_id, chat_type))
+
+        async def friend_handle_apply(self, request_id: str, agree: int = 1) -> dict:
+            """处理好友申请（agree: 1-通过 2-拒绝 3-过期 4-已解散）"""
+            return await self._wrap_platform(self._http.friend_handle_apply(request_id, agree))
+
+        async def friend_ignore_apply_by_id(self, request_id: str) -> dict:
+            """按平台申请 ID 忽略好友申请"""
+            return await self._wrap_platform(self._http.friend_ignore_apply_by_id(request_id))
+
+        async def friend_delete_request(self, request_id: str) -> dict:
+            return await self._wrap_platform(self._http.friend_delete_request(request_id))
+
+        async def friend_no_notify(self, chat_id: str, no_notify: int = 1) -> dict:
+            return await self._wrap_platform(self._http.friend_no_notify(chat_id, no_notify))
 
         async def get_group_info(self, group_id: str) -> dict:
-            return await self._wrap_platform(self._http.group_info(group_id))
+            """获取群信息（标准动作，归一化群资料字段）"""
+            raw = await self._http.group_info(group_id)
+            status = raw.get("status") or {}
+            if status.get("code") != 1:
+                retcode = 10002 if status.get("code") == 4403 else 34100
+                return self._adapter.make_error(
+                    retcode=retcode,
+                    message=str(status.get("msg") or "获取群信息失败"),
+                    raw=raw,
+                )
+            g = raw.get("data") or {}
+            return self._adapter.make_response(
+                data={
+                    "group_id": str(g.get("group_id", "")),
+                    "group_name": g.get("name", ""),
+                    "group_avatar": g.get("avatar_url", ""),
+                    "group_introduction": g.get("introduction", ""),
+                    "group_member_count": g.get("headcount", 0),
+                    "group_owner": g.get("owner", ""),
+                    "group_create_by": g.get("create_by", ""),
+                    "msg_type_limit": g.get("limited_msg_type", ""),
+                    "is_gag": bool(g.get("is_gag", False)),
+                    "gag_until_timestamp": g.get("gag_until_timestamp", 0),
+                },
+                raw=raw,
+            )
+
+        async def get_group_list(self) -> dict:
+            """获取群列表（标准动作，来源通讯录 chat_type=2）"""
+            raw = await self._http.friend_address_book()
+            status = raw.get("status") or {}
+            if status.get("code") != 1:
+                return self._adapter.make_error(
+                    retcode=34100, message=str(status.get("msg") or "获取通讯录失败"), raw=raw
+                )
+            groups = []
+            for group in raw.get("data") or []:
+                if not isinstance(group, dict):
+                    continue
+                if int(group.get("chat_type") or 0) != 2:
+                    continue
+                for item in group.get("data") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    groups.append(
+                        {
+                            "group_id": str(item.get("chat_id", "")),
+                            "group_name": item.get("name", ""),
+                            "group_avatar": item.get("avatar_url", ""),
+                        }
+                    )
+            return self._adapter.make_response(data=groups, raw=raw)
 
         async def get_group_member_list(self, group_id: str, keywords: str = "") -> dict:
-            return await self._wrap_platform(self._http.group_member_list(group_id, keywords))
+            """获取群成员列表（标准动作，归一化成员字段）"""
+            raw = await self._http.group_member_list(group_id, keywords)
+            status = raw.get("status") or {}
+            if status.get("code") != 1:
+                return self._adapter.make_error(
+                    retcode=34100, message=str(status.get("msg") or "获取群成员失败"), raw=raw
+                )
+            members = []
+            for item in raw.get("user") or []:
+                if not isinstance(item, dict):
+                    continue
+                info = item.get("user_info") or {}
+                name = info.get("name", "")
+                members.append(
+                    {
+                        "user_id": str(info.get("user_id", "")),
+                        "user_name": name,
+                        "user_displayname": name,
+                        "user_avatar": info.get("avatar_url", ""),
+                        "is_vip": bool(info.get("is_vip", False)),
+                        "is_gag": bool(item.get("is_gag", False)),
+                        "gag_until_timestamp": item.get("gag_timestamp", 0),
+                    }
+                )
+            return self._adapter.make_response(data=members, raw=raw)
+
+        async def get_group_member_info(self, group_id: str, user_id: str) -> dict:
+            """获取单个群成员信息（按 user_id 作为关键词查询并精确匹配）"""
+            raw = await self._http.group_member_list(group_id, str(user_id))
+            status = raw.get("status") or {}
+            if status.get("code") != 1:
+                return self._adapter.make_error(
+                    retcode=34100, message=str(status.get("msg") or "获取群成员失败"), raw=raw
+                )
+            for item in raw.get("user") or []:
+                if not isinstance(item, dict):
+                    continue
+                info = item.get("user_info") or {}
+                if str(info.get("user_id", "")) == str(user_id):
+                    name = info.get("name", "")
+                    return self._adapter.make_response(
+                        data={
+                            "user_id": str(user_id),
+                            "user_name": name,
+                            "user_displayname": name,
+                            "user_avatar": info.get("avatar_url", ""),
+                            "is_vip": bool(info.get("is_vip", False)),
+                            "is_gag": bool(item.get("is_gag", False)),
+                        },
+                        raw=raw,
+                    )
+            return self._adapter.make_error(
+                retcode=10002, message=f"群 {group_id} 中未找到成员: {user_id}", raw=raw
+            )
+
+        async def set_group_name(self, group_id: str, group_name: str) -> dict:
+            """设置群名称（/group/edit-group 为覆盖式更新，先读群资料再合并写入）"""
+            raw = await self._http.group_info(group_id)
+            status = raw.get("status") or {}
+            if status.get("code") != 1:
+                return self._adapter.make_error(
+                    retcode=34100, message=str(status.get("msg") or "获取群信息失败"), raw=raw
+                )
+            g = raw.get("data") or {}
+            return await self._wrap_platform(
+                self._http.group_edit(
+                    group_id,
+                    name=group_name,
+                    introduction=g.get("introduction", ""),
+                    avatar_url=g.get("avatar_url", ""),
+                    direct_join=bool(g.get("direct_join", False)),
+                    history_msg=bool(g.get("history_msg", False)),
+                    category_name=g.get("category_name", ""),
+                    category_id=int(g.get("category_id") or 0),
+                    private=bool(g.get("private", False)),
+                    hide_group_members=bool(g.get("hide_group_members", False)),
+                )
+            )
 
         async def create_group(self, name: str, introduction: str = "", avatar_url: str = "") -> dict:
             return await self._wrap_platform(self._http.create_group(name, introduction, avatar_url))
@@ -361,8 +561,11 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         async def dismiss_group(self, group_id: str) -> dict:
             return await self._wrap_platform(self._http.dismiss_group(group_id))
 
-        async def group_invite(self, group_id: str, user_ids: list) -> dict:
-            return await self._wrap_platform(self._http.group_invite(group_id, user_ids))
+        async def group_invite(self, group_id: str, user_ids: list,
+                               chat_type: int = 1) -> dict:
+            return await self._wrap_platform(
+                self._http.group_invite(group_id, user_ids, chat_type)
+            )
 
         async def group_remove_member(self, group_id: str, user_id: str) -> dict:
             return await self._wrap_platform(self._http.group_remove_member(group_id, user_id))
@@ -373,6 +576,31 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         async def get_group_bot_list(self, group_id: str) -> dict:
             return await self._wrap_platform(self._http.group_bot_list(group_id))
 
+        async def group_agree_invite(self, request_id: str, agree: int = 1) -> dict:
+            """同意进群申请/同意机器人进群（agree: 1-通过 2-拒绝 3-过期 4-已解散）"""
+            return await self._wrap_platform(
+                self._http.group_agree_invite(request_id, agree)
+            )
+
+        async def group_remove_bot(self, group_id: str, bot_id: str) -> dict:
+            return await self._wrap_platform(self._http.group_remove_bot(group_id, bot_id))
+
+        async def group_msg_type_limit(self, group_id: str, types: str) -> dict:
+            """设置群消息类型限制（types 为逗号分隔的数字 ID，如 "1,2,10"；空串表示不限制）"""
+            return await self._wrap_platform(
+                self._http.group_msg_type_limit(group_id, types)
+            )
+
+        async def get_group_instruction_list(self, group_id: str) -> dict:
+            return await self._wrap_platform(self._http.group_instruction_list(group_id))
+
+        async def get_group_live_room(self, group_id: str) -> dict:
+            return await self._wrap_platform(self._http.group_live_room(group_id))
+
+        async def edit_group(self, group_id: str, **fields) -> dict:
+            """编辑群聊信息（覆盖式更新，未传字段按默认值写入）"""
+            return await self._wrap_platform(self._http.group_edit(group_id, **fields))
+
         async def get_conversation_list(self, md5: str = "") -> dict:
             return await self._wrap_platform(self._http.conversation_list(md5))
 
@@ -381,14 +609,211 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         ) -> dict:
             return await self._wrap_platform(self._http.list_msg(chat_id, int(chat_type), msg_count, msg_id))
 
-        async def delete_message(self, message_id: str, chat_id: str, chat_type: int) -> dict:
-            return await self._wrap_platform(self._http.recall_msg(chat_id, int(chat_type), message_id))
+        async def delete_message(self, message_id: str, chat_id: str = None,
+                                 chat_type: int = None) -> dict:
+            """撤回消息（标准动作需额外提供 chat_id + chat_type）"""
+            if chat_id is None or chat_type is None:
+                return self._adapter.make_error(
+                    retcode=10003,
+                    message="云湖撤回消息需要 chat_id 与 chat_type（1-用户 2-群聊 3-机器人）",
+                )
+            return await self._wrap_platform(
+                self._http.recall_msg(chat_id, int(chat_type), message_id)
+            )
 
         async def button_report(
             self, chat_id: str, chat_type: int, msg_id: str, user_id: str, button_value: str
         ) -> dict:
             return await self._wrap_platform(
                 self._http.button_report(chat_id, int(chat_type), msg_id, user_id, button_value)
+            )
+
+        async def msg_delete(self, chat_id: str, chat_type: int, message_id: str) -> dict:
+            """删除消息（长按删除，区别于撤回）"""
+            return await self._wrap_platform(
+                self._http.msg_delete(chat_id, chat_type, message_id)
+            )
+
+        async def msg_forward(self, message_id: str, chat_type: int,
+                              targets: list) -> dict:
+            """转发消息（targets: [{"chatId": "...", "chatType": 1}]）"""
+            return await self._wrap_platform(
+                self._http.msg_forward(message_id, chat_type, targets)
+            )
+
+        async def a2ui_form_report(self, msg_id: str, chat_type: int, chat_id: str,
+                                   sender_id: str, action_name: str,
+                                   source_component_id: str, form_context: dict,
+                                   interaction_json: str = "") -> dict:
+            return await self._wrap_platform(
+                self._http.a2ui_form_report(
+                    msg_id, chat_type, chat_id, sender_id, action_name,
+                    source_component_id, form_context, interaction_json,
+                )
+            )
+
+        async def file_download_record(self, msg_id: str, download_path: str) -> dict:
+            return await self._wrap_platform(
+                self._http.file_download_record(msg_id, download_path)
+            )
+
+        async def get_pic_list(self, image_id: int, chat_type: int, chat_id: str,
+                               earlier_quantities: int = 10,
+                               latest_quantities: int = 10) -> dict:
+            """获取消息列表内的图片"""
+            return await self._wrap_platform(
+                self._http.pic_list_msg_by_mid_seq(
+                    image_id, chat_type, chat_id, earlier_quantities, latest_quantities
+                )
+            )
+
+        async def group_tag_list(self, group_id: str, size: int = 20, page: int = 1,
+                                 tag: str = "") -> dict:
+            return await self._wrap_platform(
+                self._http.group_tag_list(group_id, size, page, tag)
+            )
+
+        async def group_tag_create(self, group_id: str, tag: str, color: str = "",
+                                   desc: str = "", sort: int = 0) -> dict:
+            return await self._wrap_platform(
+                self._http.group_tag_create(group_id, tag, color, desc, sort)
+            )
+
+        async def group_tag_edit(self, tag_id: int, group_id: str, tag: str,
+                                 color: str = "", desc: str = "", sort: int = 0) -> dict:
+            return await self._wrap_platform(
+                self._http.group_tag_edit(tag_id, group_id, tag, color, desc, sort)
+            )
+
+        async def group_tag_delete(self, tag_id: int) -> dict:
+            return await self._wrap_platform(self._http.group_tag_delete(tag_id))
+
+        async def group_tag_relate(self, user_id: str, tag_group_id: int) -> dict:
+            return await self._wrap_platform(
+                self._http.group_tag_relate(user_id, tag_group_id)
+            )
+
+        async def group_tag_relate_cancel(self, user_id: str, tag_group_id: int) -> dict:
+            return await self._wrap_platform(
+                self._http.group_tag_relate_cancel(user_id, tag_group_id)
+            )
+
+        async def group_tag_members(self, group_id: str, tag_id: int,
+                                    size: int = 20, page: int = 1) -> dict:
+            return await self._wrap_platform(
+                self._http.group_tag_members(group_id, tag_id, size, page)
+            )
+
+        async def dismiss_conversation(self, chat_id: str) -> dict:
+            """将对话设为已读"""
+            return await self._wrap_platform(
+                self._http.conversation_dismiss_notification(chat_id)
+            )
+
+        async def sort_conversation(self, user_id: str) -> dict:
+            """更改对话排序"""
+            return await self._wrap_platform(self._http.conversation_sort_change(user_id))
+
+        async def remove_conversation(self, chat_id: str) -> dict:
+            """删除对话"""
+            return await self._wrap_platform(self._http.conversation_remove(chat_id))
+
+        async def get_online_devices(self) -> dict:
+            return await self._wrap_platform(self._http.user_clients())
+
+        async def device_offline(self, device_id: str) -> dict:
+            return await self._wrap_platform(self._http.user_device_offline(device_id))
+
+        async def logout(self, device_id: str) -> dict:
+            return await self._wrap_platform(self._http.user_logout(device_id))
+
+        async def get_own_profile(self) -> dict:
+            return await self._wrap_platform(self._http.user_get_data())
+
+        async def save_own_profile(self, **fields) -> dict:
+            return await self._wrap_platform(self._http.user_save_data(**fields))
+
+        async def save_user_remarks(self, friend_id: str, name: str = "",
+                                    phone: str = "", others=None) -> dict:
+            return await self._wrap_platform(
+                self._http.user_save_remarks(friend_id, name, phone, others)
+            )
+
+        async def ban_appeal(self, reason: str, user_id: str) -> dict:
+            return await self._wrap_platform(self._http.user_ban_appeal(reason, user_id))
+
+        # ==================== 标准文件动作 ====================
+
+        async def upload_file(
+            self, *, type: str, name: str, url: str | None = None,
+            path: str | None = None, data: bytes | None = None,
+            headers: dict | None = None, sha256: str | None = None,
+        ) -> dict:
+            """上传文件（标准动作；上传到七牛，file_id 为媒体 key）"""
+            http_client = self._http
+            try:
+                if type == "data":
+                    if data is None:
+                        raise ValueError("type=data 时必须提供 data")
+                    file_bytes = data
+                elif type == "path":
+                    if not path:
+                        raise ValueError("type=path 时必须提供 path")
+                    with open(path, "rb") as f:
+                        file_bytes = f.read()
+                elif type == "url":
+                    if not url:
+                        raise ValueError("type=url 时必须提供 url")
+                    file_bytes = await http_client.download_file(url)
+                    if not file_bytes:
+                        raise ValueError("文件下载失败")
+                else:
+                    raise ValueError(f"不支持的 type: {type}")
+            except Exception as e:
+                return self._adapter.make_error(retcode=10003, message=f"读取文件失败: {e}")
+
+            category = "image"
+            try:
+                import filetype
+
+                kind = filetype.guess(file_bytes[:1024])
+                if kind and kind.mime:
+                    if kind.mime.startswith("video/"):
+                        category = "video"
+                    elif kind.mime.startswith("audio/"):
+                        category = "audio"
+                    elif not kind.mime.startswith("image/"):
+                        category = "file"
+            except Exception as e:
+                self._adapter.logger.debug(f"filetype 探测失败(按后缀兜底): {e}")
+                lower = (name or "").lower()
+                if lower.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")):
+                    category = "image"
+                elif lower.endswith((".mp4", ".mkv", ".mov", ".avi", ".webm")):
+                    category = "video"
+                elif lower.endswith((".mp3", ".m4a", ".aac", ".wav", ".ogg")):
+                    category = "audio"
+                else:
+                    category = "file"
+
+            result = await http_client.upload_file(category, file_bytes, filename=name)
+            if not result:
+                return self._adapter.make_error(retcode=34100, message="文件上传失败")
+            return self._adapter.make_response(
+                data={"file_id": result["key"], "name": name, "file_size": len(file_bytes)},
+                raw=result,
+            )
+
+        async def get_file(self, file_id: str, type: str = "url") -> dict:
+            """获取文件（用户端媒体 key 无公开下载接口；仅接受 http(s) URL）"""
+            value = str(file_id)
+            if value.startswith(("http://", "https://")):
+                return self._adapter.make_response(
+                    data={"name": value.rsplit("/", 1)[-1], "url": value}
+                )
+            return self._adapter.make_error(
+                retcode=10002,
+                message="云湖用户端媒体 key 无公开下载接口，仅支持 http(s) URL",
             )
 
         async def get_status(self) -> dict:
@@ -410,12 +835,23 @@ class YunhuUserAdapter(sdk.BaseAdapter):
 
         async def get_supported_actions(self) -> dict:
             actions = {
-                "get_self_info", "get_user", "edit_nickname", "edit_avatar",
-                "get_friend_address_book", "get_friend_requests", "friend_apply",
-                "friend_agree_apply", "friend_ignore_apply", "friend_delete",
-                "get_group_info", "get_group_member_list", "create_group", "dismiss_group",
-                "group_invite", "group_remove_member", "group_gag_member", "get_group_bot_list",
-                "get_conversation_list", "get_message_list", "delete_message", "button_report",
+                "get_self_info", "get_user_info", "get_user", "edit_nickname", "edit_avatar",
+                "get_friend_address_book", "get_friend_requests", "get_friend_list",
+                "friend_apply", "friend_agree_apply", "friend_ignore_apply",
+                "friend_delete", "friend_handle_apply", "friend_delete_request",
+                "get_group_info", "get_group_list", "get_group_member_info",
+                "get_group_member_list", "set_group_name",
+                "create_group", "dismiss_group", "edit_group",
+                "group_invite", "group_remove_member", "group_gag_member",
+                "group_remove_bot", "group_agree_invite", "group_msg_type_limit",
+                "get_group_bot_list", "get_group_instruction_list", "get_group_live_room",
+                "get_conversation_list", "get_message_list", "delete_message",
+                "msg_delete", "msg_forward", "a2ui_form_report", "get_pic_list",
+                "button_report", "group_tag_list", "group_tag_create", "group_tag_edit",
+                "group_tag_delete", "group_tag_relate", "group_tag_relate_cancel",
+                "group_tag_members",
+                "get_online_devices", "device_offline", "logout",
+                "upload_file", "get_file",
                 "get_status", "get_version", "get_supported_actions",
             }
             return self._adapter.make_response(data=sorted(actions))
@@ -423,7 +859,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
     # ==================== Request DSL（好友申请的同意/忽略） ====================
 
     class Request(sdk.BaseAdapter.Request):
-        """好友申请操作（request_id 即申请方 user_id）"""
+        """好友申请操作（request_id 为平台申请 ID，兼容申请方 user_id）"""
 
         async def _do_accept(self, **kwargs) -> dict:
             return await self._adapter._handle_friend_request(
@@ -547,6 +983,19 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         self._get_logger().info(f"加载 {len(accounts)} 个账户")
         return accounts
 
+    @staticmethod
+    def _normalize_ws_platform(value: str) -> str:
+        """归一化 WS 登录平台取值（官方大小写敏感：windows/macos/linux/android/ios/fuchsia/Web）"""
+        raw = str(value or "windows").strip()
+        key = raw.lower()
+        if key == "mac":
+            return "macos"
+        if key == "web":
+            return "Web"
+        if key in {"windows", "macos", "linux", "android", "ios", "fuchsia"}:
+            return key
+        return raw
+
     async def _login_account(
         self, account_name: str, account_config: YunhuUserAccountConfig
     ) -> Optional[str]:
@@ -560,6 +1009,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         :return: 登录成功的用户 ID；失败返回 None
         """
         http_client = None
+        account_config.platform = self._normalize_ws_platform(account_config.platform)
         try:
             if account_config.token:
                 self.logger.info(f"正在使用 token 登录账户: {account_name}")
@@ -584,6 +1034,9 @@ class YunhuUserAdapter(sdk.BaseAdapter):
                         if login_response
                         else "登录失败"
                     )
+                    ban_reason = ((login_response or {}).get("data") or {}).get("banReason", "")
+                    if ban_reason:
+                        error_msg = f"{error_msg}（封禁原因: {ban_reason}）"
                     self.logger.error(f"账户 {account_name} 登录失败: {error_msg}")
                     return None
 
@@ -775,7 +1228,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
     def _build_friend_request_event(
         self, account_name: str, user_id: str, entry: Dict[str, Any]
     ) -> Dict[str, Any]:
-        """合成标准好友申请 request 事件（request_id 即申请方 user_id）"""
+        """合成标准好友申请 request 事件（request_id 为平台申请 ID，缺省回退申请方 user_id）"""
         return {
             "id": str(uuid.uuid4()),
             "time": int(time.time()),
@@ -789,7 +1242,7 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             "user_id": user_id,
             "user_nickname": str(entry.get("name", "") or ""),
             "comment": str(entry.get("note", "") or ""),
-            "request_id": user_id,
+            "request_id": str(entry.get("request_id") or user_id),
             "yunhu_user_raw": entry,
         }
 
@@ -927,10 +1380,14 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         return name or None
 
     async def _handle_friend_request(
-        self, user_id: str, approve: bool, *, account_id: Optional[str] = None, **kwargs
+        self, request_id: str, approve: bool, *, account_id: Optional[str] = None, **kwargs
     ) -> dict:
-        """同意/忽略好友申请（request_id 即申请方 user_id）"""
-        if not user_id:
+        """同意/忽略好友申请
+
+        :param request_id: 平台申请 ID（申请事件的 request_id），也兼容申请方 user_id
+        :param approve: True 同意，False 忽略
+        """
+        if not request_id:
             return self.make_error(retcode=10003, message="缺少 request_id")
 
         account_name = self._resolve_to_account_name(account_id)
@@ -944,21 +1401,29 @@ class YunhuUserAdapter(sdk.BaseAdapter):
         try:
             if approve:
                 response = await http_client.friend_agree_apply(
-                    user_id, description=str(kwargs.get("comment", "") or "")
+                    str(request_id),
+                    description=str(kwargs.get("comment", "") or ""),
                 )
             else:
-                response = await http_client.friend_ignore_apply(user_id)
-
-            status = (response or {}).get("status") or {}
-            if status.get("code") == 1:
-                return self.make_response()
-            return self.make_error(retcode=34100, message=str(status.get("msg") or "请求操作失败"), raw=response)
+                response = await http_client.friend_ignore_apply(str(request_id))
+            result = ResponseFormatter.from_platform_response(response)
+            if result["status"] == "ok":
+                return self.make_response(raw=response)
+            return result
         except Exception as e:
             self.logger.error(f"账户 {account_name} 处理好友申请失败: {e}")
-            return self.make_error(message=str(e))
+            return ResponseFormatter.error(e)
 
     async def call_api(self, endpoint: str, _account_id: str = None, **params) -> Dict[str, Any]:
         try:
+            # 本地元动作：不依赖账户与网络
+            if endpoint == "get_supported_actions":
+                return await self.Api.get_supported_actions()
+            if endpoint == "get_version":
+                return await self.Api.get_version()
+            if endpoint == "get_status":
+                return await self.Api.get_status()
+
             # 标准字段 account_id 与旧名 _account_id 双兼容（ApiDSL.Using 传标准名）
             account_id = params.pop("account_id", None) or _account_id
             account_name = self._resolve_to_account_name(account_id)
@@ -968,6 +1433,19 @@ class YunhuUserAdapter(sdk.BaseAdapter):
             http_client = self._http_clients.get(account_name)
             if not http_client:
                 return self.make_error(retcode=10003, message="HTTP 客户端未初始化")
+
+            standard_actions = {
+                "get_self_info", "get_user_info", "get_friend_list",
+                "get_group_info", "get_group_list", "get_group_member_info",
+                "get_group_member_list", "set_group_name", "delete_message",
+                "upload_file", "get_file",
+            }
+            if endpoint in standard_actions:
+                api = self.Api.Using(account_name)
+                method = getattr(api, endpoint)
+                accepted = set(inspect.signature(method).parameters)
+                kwargs = {k: v for k, v in params.items() if k in accepted}
+                return await method(**kwargs)
 
             if endpoint == "/send":
                 return await self._api_send_message(http_client, params)

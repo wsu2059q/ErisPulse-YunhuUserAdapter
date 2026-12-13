@@ -7,8 +7,11 @@ class MessageTypes:
     ARTICLE = 6
     STICKER = 7
     HTML = 8
+    TIP = 9
     VIDEO = 10
     AUDIO = 11
+    LIVE_VIDEO = 12
+    LIVE_AUDIO = 13
     A2UI = 14
 
 
